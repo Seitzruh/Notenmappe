@@ -58,8 +58,8 @@ später direkt im Browser per Foto oder PDF in die App.
 
 ## 2. Notenmappe herunterladen
 
-- **Mit Git:** `git clone <Adresse dieses Projekts> C:\Notenmappe`
-- **Ohne Git:** Auf der Projektseite „Code → Download ZIP“ wählen und nach z. B. `C:\Notenmappe` entpacken.
+- **Mit Git:** `git clone https://github.com/Seitzruh/Notenmappe.git C:\Notenmappe`
+- **Ohne Git:** Auf [github.com/Seitzruh/Notenmappe](https://github.com/Seitzruh/Notenmappe) „Code → Download ZIP“ wählen und nach z. B. `C:\Notenmappe` entpacken.
 
 Ein Ordner ohne OneDrive-Synchronisierung ist am besten, weil dort später viele Dateien entstehen.
 

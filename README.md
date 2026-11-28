@@ -7,6 +7,8 @@ den Startbildschirm legen. Auch offline funktioniert sie.
 
 Kostenlos. Sie läuft auf deinem eigenen, günstigen PHP-Webspace, deshalb bleiben deine Noten bei dir.
 
+**Projekt:** https://github.com/Seitzruh/Notenmappe
+
 **→ Loslegen: [docs/ERSTEINRICHTUNG.md](docs/ERSTEINRICHTUNG.md)**. Welcher Webspace passt, steht in [docs/HOSTING.md](docs/HOSTING.md).
 
 Kurzfassung:

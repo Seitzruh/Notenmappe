@@ -404,3 +404,4 @@ pre.creds { background: var(--bg); border: 1px solid var(--line); border-radius:
 
 .row .posin { width: 52px; flex: none; padding: 4px 6px; border: 1px solid var(--accent); border-radius: 7px; font-size: 14px; text-align: center; background: var(--panel); color: var(--ink); }
 .up-group { margin: 0 0 8px; }
+a.nav-i { text-decoration: none; color: inherit; }

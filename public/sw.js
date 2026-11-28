@@ -1,5 +1,5 @@
 // Notenmappe – Service Worker: App offline starten, gespeicherte Listen offline anzeigen.
-const SHELL = 'nm-shell-v27';
+const SHELL = 'nm-shell-v28';
 const API = 'nm-api';
 const FILES = 'nm-files';
 const THUMBS = 'nm-thumbs';

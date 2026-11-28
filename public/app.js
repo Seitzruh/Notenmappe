@@ -276,6 +276,9 @@ function renderNav() {
       I.owner && I.hidden_n ? navItem('🙈', 'Ausgeblendet', I.hidden_n, { type: 'hidden' }) : null,
       I.admin && I.auth ? h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); usersDialog(); } },
         h('span', { class: 'ic' }, '👥'), h('span', { class: 'lbl' }, 'Benutzer')) : null,
+      // freie Software (AGPL-3.0): Quellcode muss für Nutzer erreichbar sein
+      h('a', { class: 'nav-i', href: 'https://github.com/Seitzruh/Notenmappe', target: '_blank', rel: 'noopener', title: 'Notenmappe ist freie Software (AGPL-3.0) – Quellcode und Anleitung' },
+        h('span', { class: 'ic' }, '</>'), h('span', { class: 'lbl' }, 'Quellcode (frei)')),
     ].filter(Boolean)),
     isInstalled() ? null : h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); installHelp(); } },
       h('span', { class: 'ic' }, '📲'), h('span', { class: 'lbl' }, 'Auf den Startbildschirm')),
