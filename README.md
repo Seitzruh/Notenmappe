@@ -1,0 +1,90 @@
+# Notenmappe
+
+Deine Notensammlung im Browser: Griffschrift, Noten, Liedtexte, Gitarrengriffe und Lernvideos. Du
+kannst sie durchsuchen, in Mappen zusammenstellen, im Vollbild spielen und mit Mitspielern teilen.
+Die Notenmappe läuft auf jedem Gerät (iPhone, iPad, Android, Laptop) und lässt sich wie eine App auf
+den Startbildschirm legen. Auch offline funktioniert sie.
+
+Kostenlos. Sie läuft auf deinem eigenen, günstigen PHP-Webspace, deshalb bleiben deine Noten bei dir.
+
+**→ Loslegen: [docs/ERSTEINRICHTUNG.md](docs/ERSTEINRICHTUNG.md)**. Welcher Webspace passt, steht in [docs/HOSTING.md](docs/HOSTING.md).
+
+Kurzfassung:
+
+1. Webspace mit PHP 8.1+ und HTTPS besorgen, FTP-Zugang notieren
+2. `Einrichten.bat`: Sammlungsordner, Anmeldung und Webspace angeben
+3. `Index aktualisieren.bat`: Sammlung einlesen (Originale bleiben unverändert)
+4. `Webspace aktualisieren.bat`: per FTP (oder SSH) hochladen, danach immer nur Geändertes
+
+## Was die App kann
+
+- **Suche** über Titel, Ordner, PDF-Eigenschaften und den Text in den Dateien (bei Fotos per Texterkennung).
+- **Filter**: Hauptordner (z. B. Griffschrift, Noten), Tanzart, Merkmale (Lied, Weihnachten …), kombinierbar.
+- **Ordner** wie am PC. Exakte Kopien in mehreren Ordnern erscheinen in der Suche nur einmal.
+  Jeder Hauptordner ist zugleich ein Filter. Neue Hauptordner legt man mit „+“ bei „Ordner“ oder beim Hochladen an.
+- **Mappen**: Stücke zusammenstellen (z. B. für eine Probe) und per Ziehen (⋮⋮) sortieren. Favoriten markierst du mit einem Stern.
+- **Spielen ▶**: Alle Stücke der Ansicht laufen hintereinander, im Querformat zwei Seiten nebeneinander.
+  Blättern geht mit Tippen, Wischen, den Pfeiltasten oder einem Bluetooth-Fußpedal.
+- **Hochladen im Browser**: Foto mit dem Handy, PDF oder Bild. Mehrere Fotos werden zu einer PDF, und der
+  „Scan-Look“ macht das Papier weiß. Titel, Tanzart und Instrument werden vorgeschlagen.
+  Bitte gruppiert hochladen: Griffschrift und Noten in getrennten Durchgängen.
+- **Stimmen & Fassungen**: Ein Stück kann mehrere Dateien haben (Griffschrift, Noten, Gitarre, Text, Video).
+- **Für Mitspieler freigeben**: Ein Link zur Mappe, gültig 1 Tag, 2/7/30 Tage oder unbegrenzt.
+  Mitspieler wählen ihr Instrument und sehen jedes Stück mit ihrer Stimme, ohne Konto.
+- **Offline speichern**: Eine Mappe wird aufs Gerät geladen und klappt auch ohne Netz.
+- **Benutzer**: Der Besitzer legt Mitspieler mit eigenen Mappen und Rechten an (Hochladen, Mappen der anderen sehen).
+
+## Aufbau
+
+```
+Einrichten.bat                Assistent für die Ersteinrichtung (tools/einrichten.py)
+Index aktualisieren.bat       Sammlung einlesen (indexer/notenindex.py)
+Webspace aktualisieren.bat    hochladen (deploy/hochladen.py)
+Notenmappe starten.bat        lokal ansehen (braucht portables PHP in tools/php)
+
+indexer/          liest die Sammlungsordner ein (läuft am PC)
+  config.json       deine Ordner – erzeugt der Assistent (Vorlage: config.sample.json)
+  notenindex.py     kopiert, liest Eigenschaften/Text/OCR, erzeugt Vorschaubilder und index.db
+  ocr_win.py        Texterkennung über die in Windows eingebaute OCR
+public/           die Web-App (PHP + JavaScript) – kommt auf den Webspace
+deploy/           Hochladen per FTP/FTPS oder SSH
+  ziel.local.json   Webspace-Zugang (Vorlage: ziel.sample.json)
+  zugang.local.json Benutzer + Passwort-Hash
+data/             erzeugt: files/ (Kopie der Noten), thumbs/, index.db, user.db
+docs/             Anleitungen
+```
+
+**Die Originalordner werden nie verändert.** `data/files` ist nur eine Kopie.
+
+Am Server ist `_data/user.db` (Mappen, Favoriten, Freigaben, Benutzer) führend. Das gilt auch für
+`_data/uploads/` (im Browser hochgeladene Noten). Das Hochladen vom PC überschreibt beides nicht
+(außer mit `--userdb`).
+
+## Für Entwickler
+
+- Server: PHP 8.1+ mit pdo_sqlite (FTS5), keine weitere Datenbank, kein Build-Schritt.
+- PC: Python 3.10+, Pakete in `requirements.txt` (PyMuPDF, Pillow, unter Windows winrt für die OCR).
+- Lokal testen: `tools\php\php.exe -S 127.0.0.1:8080 -t public` mit `public/config.php` (Vorlage:
+  `config.sample.php`). Eine andere Konfiguration lädst du per Umgebungsvariable `NM_CONFIG=Pfad\zur\config.php`.
+- Nach Änderungen an App-Dateien die Cache-Version `SHELL` in `public/sw.js` erhöhen.
+- Persönliche Daten und Zugänge stehen in `.gitignore` (`data/`, `*.local.json`, `indexer/config.json`, `public/config.php`).
+
+Enthaltene Bibliotheken: [PDF.js](https://mozilla.github.io/pdf.js/) und [Tesseract.js](https://tesseract.projectnaptha.com/)
+(beide Apache-2.0) in `public/vendor/`.
+
+## Lizenz
+
+Die Notenmappe ist freie Software unter der **GNU Affero General Public License v3.0 oder neuer**
+(AGPL-3.0-or-later). Den vollständigen Text findest du in [LICENSE](LICENSE).
+
+- Jeder darf sie kostenlos **verwenden**, **weitergeben** und **verändern**, auch für Vereine und Gruppen.
+- **Veränderte Fassungen müssen ebenfalls frei bleiben.** Wer sie weitergibt oder für andere im Internet
+  betreibt, muss den Quellcode seiner Änderungen unter derselben Lizenz zugänglich machen.
+- Es gibt keine Gewährleistung, die Nutzung geschieht auf eigene Verantwortung.
+
+Die Lizenz gilt für den Programmcode, nicht für deine Noten. Die gehören weiterhin dir bzw. den Rechteinhabern.
+
+## Urheberrecht
+
+Gekaufte Noten dürfen meist nicht vervielfältigt oder weitergegeben werden. Freigaben sind für die
+eigene Spielgruppe gedacht: Links mit Ablaufdatum, nichts öffentlich auffindbar.

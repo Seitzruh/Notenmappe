@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#2f6b4f">
+<title>Geteilte Noten</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<style>
+  body { overflow: auto; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 16px 14px 60px; }
+  .wrap h1 { font-size: 22px; margin: 6px 0 2px; }
+  .sub { color: var(--muted); margin-bottom: 12px; font-size: 14px; }
+  .inst { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); padding: 10px 12px; margin-bottom: 12px; }
+  .inst.ask { outline: 2px solid var(--accent); }
+  .inst b { display: block; margin-bottom: 6px; font-size: 14px; }
+  .inst .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .row { cursor: pointer; }
+  .row .nr { width: 22px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+  .others { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+  .others .btn { font-size: 12px; padding: 2px 8px; }
+  .miss { color: var(--danger); font-size: 12.5px; }
+  #vwStar, #vwList, #vwShare { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand" style="padding:0 0 8px"><img src="icon.svg" alt=""><span>Notenmappe</span></div>
+  <h1 id="t">Lädt …</h1>
+  <div class="sub" id="s"></div>
+  <div class="inst" id="inst" hidden></div>
+  <div class="acts" id="acts"></div>
+  <div id="list"></div>
+</div>
+
+<div id="viewer" hidden>
+  <div class="vw-bar">
+    <button class="icon-btn" id="vwClose" title="Schließen (Esc)">✕</button>
+    <div class="vw-title"><span id="vwTitle"></span><small id="vwInfo"></small></div>
+    <button class="icon-btn" id="vwPrevItem" title="Vorheriges Stück">⏮</button>
+    <button class="icon-btn" id="vwNextItem" title="Nächstes Stück">⏭</button>
+    <button class="txt-btn" id="vwHeft" hidden>📖 ganzes Heft</button>
+    <button class="txt-btn" id="vwMode" title="Eine / zwei Seiten">2 Seiten</button>
+    <button class="txt-btn" id="vwOffset" title="Erste Seite einzeln (für Hefte)">Versatz</button>
+    <button class="icon-btn" id="vwStar"></button>
+    <button class="txt-btn" id="vwList"></button>
+    <button class="icon-btn" id="vwShare"></button>
+  </div>
+  <div id="vwStage"></div>
+  <button class="vw-nav prev" id="vwPrev" aria-label="Zurückblättern">‹</button>
+  <button class="vw-nav next" id="vwNext" aria-label="Weiterblättern">›</button>
+  <div class="vw-hint" id="vwHint">Tippen links/rechts, Wischen oder Pedal zum Blättern</div>
+</div>
+<div id="toast" hidden></div>
+
+<script type="module">
+import { initViewer, openViewer } from './viewer.js';
+
+const token = new URLSearchParams(location.search).get('t') || '';
+const $ = (id) => document.getElementById(id);
+function h(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'class') e.className = v;
+    else e.setAttribute(k, v);
+  }
+  e.append(...kids.flat().filter((k) => k != null && k !== false));
+  return e;
+}
+function toast(t, ms = 2500) {
+  const e = $('toast');
+  e.textContent = t;
+  e.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => (e.hidden = true), ms);
+}
+
+initViewer({ onOpen: () => {}, onShare: null, onStar: null, onAddToList: null });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+let D = null;
+// Instrument wird je Gerät gemerkt (gilt für alle Freigaben)
+let inst = localStorage.getItem('nm.share.inst');
+
+/** passende Stimme für das gewählte Instrument; sonst Noten „für alle“, sonst nichts */
+function voiceFor(item) {
+  if (inst === null || inst === '*') return item.voices[0];
+  return item.voices.find((v) => v.instrument === inst)
+    || item.voices.find((v) => v.instrument === '' && v.cat === 'noten') || null;
+}
+const vLabel = (v) => v.instrument || v.label;
+
+function render() {
+  const items = D.items;
+  const box = $('inst');
+  box.hidden = D.instruments.length < 2;
+  box.classList.toggle('ask', inst === null);
+  const chip = (val, label) => h('button', { class: 'chip' + (inst === val ? ' on' : ''), onclick: () => { inst = val; localStorage.setItem('nm.share.inst', val); render(); } }, label);
+  box.replaceChildren(
+    h('b', {}, inst === null ? 'Welches Instrument spielst du?' : 'Mein Instrument'),
+    h('div', { class: 'chips' }, ...D.instruments.map((x) => chip(x, x)), chip('*', 'alles zeigen')));
+  const queue = items.map(voiceFor);
+  const playable = queue.filter(Boolean);
+  $('acts').replaceChildren(
+    playable.length ? h('button', { class: 'btn primary', onclick: () => openViewer(playable, 0) }, '📄 Ansehen' + (playable.length > 1 ? ` (${playable.length} Stücke)` : '')) : null,
+    'caches' in window ? h('button', { class: 'btn', onclick: () => saveOffline(playable) }, localStorage.getItem('nm.share.off.' + token) ? '⬇ Offline aktualisieren' : '⬇ Offline speichern') : null);
+  $('list').replaceChildren(...items.map((it, i) => {
+    const v = queue[i];
+    const th = h('div', { class: 'thumb' });
+    if (v?.thumb) th.append(h('img', { src: v.thumb, alt: '', loading: 'lazy' }));
+    else th.textContent = v ? (v.ext || '').replace('.', '').toUpperCase() : '–';
+    const others = it.voices.filter((x) => x !== v);
+    return h('div', { class: 'row', onclick: () => v && openViewer(playable, playable.indexOf(v)) },
+      h('span', { class: 'nr' }, items.length > 1 ? i + 1 : ''), th,
+      h('div', { class: 'r-main' },
+        h('div', { class: 'r-title' }, it.title),
+        h('div', { class: 'r-sub' },
+          v ? h('span', { class: 'badge k-' + v.cat }, vLabel(v)) : h('span', { class: 'miss' }, it.textonly ? '📝 ohne Noten' : `keine Stimme für ${inst}`),
+          it.dance ? h('span', { class: 'badge' }, it.dance) : null,
+          v?.heft ? h('span', {}, `📖 ${v.heft}, S. ${v.from}${v.to > v.from ? '–' + v.to : ''}`) : v?.pages > 1 ? h('span', {}, v.pages + ' S.') : null),
+        it.note ? h('div', { class: 'r-snip' }, '✎ ' + it.note) : null,
+        others.length ? h('div', { class: 'others' }, h('small', { style: 'color:var(--muted)' }, v ? 'auch:' : 'vorhanden:'),
+          ...others.map((o) => h('button', { class: 'btn sm', title: o.heft ? o.heft + ', S. ' + o.from : o.title, onclick: (e) => { e.stopPropagation(); openViewer([o], 0); } }, vLabel(o)))) : null),
+      v ? h('a', { class: 'btn sm', href: v.url + '&dl=1', download: v.name, onclick: (e) => e.stopPropagation(), title: 'Datei laden' }, '⬇') : null);
+  }));
+}
+
+async function saveOffline(voices) {
+  const cache = await caches.open('nm-files');
+  const urls = [location.href, 'api.php?a=share_view&t=' + encodeURIComponent(token)];
+  for (const v of voices) { urls.push(v.url); if (v.thumb) urls.push(v.thumb); }
+  let n = 0, fail = 0;
+  for (const u of [...new Set(urls)]) {
+    try {
+      const r = await fetch(u, { cache: 'reload' });
+      if (r.ok) await cache.put(u, r); else fail++;
+    } catch { fail++; }
+    if (++n % 3 === 0) toast(`Offline speichern … ${n}/${urls.length}`, 5000);
+  }
+  if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+  localStorage.setItem('nm.share.off.' + token, '1');
+  toast(fail ? `Gespeichert, ${fail} fehlgeschlagen` : 'Offline gespeichert – funktioniert jetzt auch ohne Netz', 3500);
+  render();
+}
+
+try {
+  const r = await fetch('api.php?a=share_view&t=' + encodeURIComponent(token));
+  D = await r.json();
+  if (D.error) throw new Error(D.error);
+  // nur ein Instrument vorhanden → nicht fragen
+  if (D.instruments.length < 2 && inst === null) inst = '*';
+  $('t').textContent = D.title;
+  document.title = D.title;
+  $('s').textContent = (D.items.length === 1 ? '1 Stück' : D.items.length + ' Stücke')
+    + (D.expires ? ' · Link gültig bis ' + new Date(D.expires.replace(' ', 'T') + 'Z').toLocaleDateString('de-AT') : '');
+  render();
+} catch (e) {
+  $('t').textContent = e.message === 'Failed to fetch' ? 'Keine Verbindung – und diese Mappe ist nicht offline gespeichert.' : e.message;
+}
+</script>
+</body>
+</html>

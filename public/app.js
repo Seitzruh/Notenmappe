@@ -1,0 +1,1712 @@
+// Notenmappe – Oberfläche
+import { initViewer, openViewer, pagesNow } from './viewer.js';
+import { initUpload, uploadDialog } from './upload.js';
+import { initInstall, installHelp, isInstalled } from './install.js';
+
+const $ = (id) => document.getElementById(id);
+const FILE_CACHE = 'nm-files';
+
+// --------------------------------------------------------------- DOM-Helfer
+function h(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'style') e.style.cssText = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.append(k instanceof Node ? k : String(k));
+  return e;
+}
+const fmtSize = (b) => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+const fmtDate = (t) => new Date(t * 1000).toLocaleDateString('de-AT');
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+function toast(t, ms = 2200) {
+  const e = $('toast');
+  e.textContent = t;
+  e.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => (e.hidden = true), ms);
+}
+
+// --------------------------------------------------------------- API
+async function api(a, params = {}, body = null) {
+  const qs = new URLSearchParams({ a, ...params });
+  const res = await fetch('api.php?' + qs, body ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  } : {});
+  if (res.status === 401) {
+    await loginDialog();
+    return api(a, params, body);
+  }
+  const data = await res.json().catch(() => ({ error: 'Antwort unlesbar' }));
+  if (!res.ok || data.error) throw new Error(data.error || 'Fehler ' + res.status);
+  return data;
+}
+
+// --------------------------------------------------------------- Zustand
+const S = {
+  info: null,
+  view: { type: 'all' },          // all | src | stars | recent | list | folder | shares
+  q: '', scope: 'title',   // Suche: „nur Titel“ vorbelegt
+  f: { src: new Set(), dance: new Set(), tag: new Set(), kind: new Set(), author: new Set(), psource: new Set(), rights: new Set() },
+  sort: '',
+  items: [], total: 0, limit: 200,
+  sel: null,                      // ausgewählte uid
+  picking: false, picked: new Set(), minr: localStorage.getItem('nm.minr') || '',
+  folders: null, open: new Set(JSON.parse(localStorage.getItem('nm.open') || '[]')),
+  listData: null,
+};
+const offlineLists = () => new Set(JSON.parse(localStorage.getItem('nm.offline') || '[]'));
+
+// --------------------------------------------------------------- Start
+async function boot() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Zurück-Sperre: die unterste Verlaufsstufe gehört der App. „Zurück“ (z. B. nach dem Schließen der Notenansicht
+  // auf dem Tablet) beendet die App so nicht versehentlich – nur zweimal Zurück kurz hintereinander.
+  if (!history.state?.nmTop) {
+    history.replaceState({ nmRoot: 1 }, '', location.href);
+    history.pushState({ nmTop: 1 }, '', location.href);
+  }
+  let exitAt = 0;
+  addEventListener('popstate', (e) => {
+    if (!e.state?.nmRoot) return;
+    const wasOpen = !$('viewer').hidden || !$('detail').hidden || !$('dialog').hidden || document.body.classList.contains('menu');
+    if (!wasOpen && Date.now() - exitAt < 2500) { history.back(); return; }
+    if (!wasOpen) { exitAt = Date.now(); toast('Zum Beenden noch einmal „Zurück“', 2500); }
+    document.body.classList.remove('menu');
+    history.pushState({ nmTop: 1 }, '', location.href);
+  }, true);
+  initViewer({
+    onOpen: (it) => api('opened', {}, { uid: it.uid, h: it.key || it.sha1 }).catch(() => {}),
+    onShare: (it) => shareDialog(it),
+    onEdit: (it, pages) => it.textonly ? textItemDialog(it) : editInViewer(it, pages),
+    onRate: (bar, it, pages) => fillRateBar(bar, it, pages),
+    onPage: async (it, pages) => {
+      if (it.kind !== 'pdf' || (it.pages || 1) < 3) return null;
+      const tg = isHeft(it) ? await targetsFor(it, pages) : [];
+      const names = [...new Set(tg.filter((x) => x.part && !x.whole).map((x) => x.part.title))];
+      if (names.length) return names.join(' · ');
+      // Heft ohne Inhaltsverzeichnis: erkannte Überschrift der Seite zeigen (≈ = automatisch erkannt)
+      const heads = await pageHeads(it.sha1);
+      const hs = [...new Set(pages.map((p) => (heads[p] || '').trim()).filter((x) => x.length >= 3))];
+      return hs.length ? `≈ ${hs.join(' · ')}` : null;
+    },
+    onStar: async (it, on) => {
+      await api('star', {}, { uid: it.uid, h: it.key || it.sha1, on });
+      toast(on ? '♥ Zu den Favoriten' : 'Aus den Favoriten entfernt');
+      loadInfo();
+      return on;
+    },
+    onAddToList: (it) => addToListDialog([it.uid]),
+  });
+  initUpload({ api, dialog, h, toast, info: () => S.info });
+  initInstall({ h, dialog, toast });
+  // Dateien ins Fenster ziehen → Hochladen
+  addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files') && $('dialog').hidden) { e.preventDefault(); document.body.classList.add('dropping'); } });
+  addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+  addEventListener('drop', (e) => {
+    document.body.classList.remove('dropping');
+    if (!e.dataTransfer?.files?.length || !$('dialog').hidden) return;
+    e.preventDefault();
+    startUpload([...e.dataTransfer.files]);
+  });
+  $('menuBtn').onclick = () => document.body.classList.toggle('menu');
+  $('scrim').onclick = () => document.body.classList.remove('menu');
+  const q = $('q');
+  q.addEventListener('input', debounce(() => {
+    S.q = q.value.trim();
+    // Suche bleibt in der gewählten Ansicht (Ordner samt Unterordnern, Mappe, Favoriten …) – erst „♫ Alle“ hebt das auf
+    if (S.q && ['tree', 'shares'].includes(S.view.type)) {
+      S.view = { type: 'all' };
+      history.replaceState(null, '', '#v=all');
+      resetFilters();
+      renderNav();
+    }
+    refresh();
+  }, 250));
+  $('scope').onchange = (e) => { S.scope = e.target.value; refresh(); };
+  addEventListener('popstate', (e) => {
+    if (!$('detail').hidden && !e.state?.nmDetail) hideDetail();
+  });
+  // Klick außerhalb der Details schließt sie (Klick auf ein anderes Stück öffnet dessen Details)
+  document.addEventListener('click', (e) => {
+    if ($('detail').hidden || !$('dialog').hidden || !$('viewer').hidden) return;
+    const t = e.target;
+    if (!t.isConnected || t.closest('#detail, #dialog, #viewer, .row, #installBanner, #toast')) return;
+    closeDetail();
+  });
+  addEventListener('online', netState);
+  addEventListener('offline', netState);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && $('viewer').hidden) { e.preventDefault(); q.focus(); }
+    if (e.key === 'Escape' && $('viewer').hidden) closeDetail();
+  });
+  netState();
+  restoreFromHash();
+  resetFilters();
+  await loadInfo();
+  refresh();
+  addEventListener('hashchange', async () => { keepAllFilters(); restoreFromHash(); resetFilters(); hideDetail(); renderNav(); await loadInfo(); refresh(); });
+}
+
+// Vorbelegung: in „Alle“ wird zunächst nur Griffschrift durchsucht (Chip abwählen = alles)
+const DEFAULT_SRC = ['gs'];
+function resetFilters() {
+  clearFilters();
+  if (S.view.type !== 'all') return;
+  // zurück in „Alle“: zuletzt dort gesetzte Filter wiederherstellen, sonst Vorbelegung
+  if (S.allF) for (const k of Object.keys(S.allF)) S.allF[k].forEach((x) => S.f[k].add(x));
+  else DEFAULT_SRC.forEach((k) => S.f.src.add(k));
+}
+// beim Verlassen von „Alle“ die Filter merken
+function keepAllFilters() {
+  if (S.view?.type !== 'all') return;
+  S.allF = Object.fromEntries(['src', 'dance', 'tag', 'kind', 'author', 'psource', 'rights'].map((k) => [k, [...S.f[k]]]));
+}
+
+function clearFilters() {
+  S.f.src.clear();
+  S.f.dance.clear();
+  S.f.tag.clear();
+  S.f.kind.clear();
+  S.f.author.clear();
+  S.f.psource.clear();
+  S.f.rights.clear();
+}
+
+function netState() {
+  $('netState').textContent = navigator.onLine ? '' : '● offline';
+}
+
+function restoreFromHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  let t = p.get('v') || 'all';
+  if (t === 'tree') t = 'all';   // frühere Struktur-Ansicht entfällt (Ordner links)
+  S.view = { type: t, id: p.get('id') || null };
+}
+
+function setView(v) {
+  keepAllFilters();
+  S.view = v;
+  if (v.type === 'folder' && v.id) {   // Ordnerbaum links bis zu diesem Ordner aufklappen
+    const parts = v.id.split('/');
+    for (let i = 1; i < parts.length; i++) S.open.add(parts.slice(0, i).join('/'));
+    localStorage.setItem('nm.open', JSON.stringify([...S.open]));
+  }
+  S.sel = null;
+  S.picking = false;
+  S.picked.clear();
+  S.ordering = false;
+  // neue Ansicht (Kategorie, Mappe, Ordner …): Suchtext und Filter zurücksetzen
+  S.q = '';
+  $('q').value = '';
+  resetFilters();
+  const p = new URLSearchParams({ v: v.type });
+  if (v.id) p.set('id', v.id);
+  // eigener Verlaufsschritt je Ansicht: Zurück-Taste (Handy) führt zur vorigen Ansicht/Ebene
+  if (location.hash !== '#' + p) history.pushState(null, '', '#' + p);
+  else history.replaceState(null, '', '#' + p);
+  document.body.classList.remove('menu');
+  hideDetail();   // Ansichtswechsel: ohne Verlaufsschritt schließen
+  renderNav();
+  refresh();
+}
+
+async function loadInfo() {
+  S.info = await api('info');
+  $('appName').textContent = S.info.app_name;
+  document.title = S.info.app_name;
+  $('builtAt').textContent = S.info.built_at ? 'Stand ' + S.info.built_at : '';
+  renderNav();
+}
+
+// --------------------------------------------------------------- Navigation
+function navItem(icon, label, n, view, extra = {}) {
+  const on = S.view.type === view.type && String(S.view.id || '') === String(view.id || '');
+  return h('button', { class: 'nav-i' + (on ? ' on' : '') + (extra.off ? ' off' : ''), onclick: () => setView(view), title: label },
+    h('span', { class: 'ic' }, icon), h('span', { class: 'lbl' }, label), n !== null ? h('span', { class: 'n' }, n) : null);
+}
+
+// einklappbare Bereiche links (gemerkt je Gerät)
+const navClosed = new Set(JSON.parse(localStorage.getItem('nm.navClosed') || '[]'));
+const navOpened = new Set(JSON.parse(localStorage.getItem('nm.navOpened') || '[]'));
+const NAV_DEFAULT_CLOSED = new Set(['catinfo']);   // im Grundzustand zugeklappt
+const filledSources = () => S.info.sources.filter((s) => !s.alias && s.n > 0);
+function navSection(key, label, extra, items) {
+  const dflt = NAV_DEFAULT_CLOSED.has(key);
+  const closed = dflt ? !navOpened.has(key) : navClosed.has(key);
+  return [
+    h('div', { class: 'nav-h fold' + (closed ? ' closed' : ''), role: 'button', title: closed ? 'Aufklappen' : 'Zuklappen', onclick: () => {
+      if (dflt) closed ? navOpened.add(key) : navOpened.delete(key);
+      else closed ? navClosed.delete(key) : navClosed.add(key);
+      localStorage.setItem('nm.navClosed', JSON.stringify([...navClosed]));
+      localStorage.setItem('nm.navOpened', JSON.stringify([...navOpened]));
+      renderNav();
+    } }, h('span', {}, (closed ? '▸ ' : '▾ ') + label), extra || null),
+    ...(closed ? [] : items),
+  ];
+}
+
+function renderNav() {
+  const I = S.info;
+  if (!I) return;
+  const off = offlineLists();
+  const nav = $('nav');
+  const kids = [
+    I.can_upload ? h('button', { class: 'btn primary upload-btn', onclick: () => startUpload() }, '⬆ Noten hochladen') : null,
+    navItem('♫', 'Alle', null, { type: 'all' }),
+    navItem('♥', 'Favoriten', I.stars || null, { type: 'stars' }),
+    navItem('🕘', 'Zuletzt geöffnet', null, { type: 'recent' }),
+    I.uploads ? navItem('⬆', 'Hochgeladen', I.uploads, { type: 'uploads' }) : null,
+    ...navSection('lists', 'Meine Mappen', h('button', { title: 'Neue Mappe', onclick: (e) => { e.stopPropagation(); newListDialog(); } }, '+'),
+      I.lists.length ? I.lists.map((l) => navItem(off.has(String(l.id)) ? '⬇' : '☰', l.name, l.n, { type: 'list', id: String(l.id) }))
+        : [h('div', { class: 'nav-i off' }, h('span', { class: 'ic' }), h('span', { class: 'lbl' }, 'noch keine – mit + anlegen'))]),
+    // Kategorien nur zur Info (Auswahl geht über den Filter oben); leere ausgeblendet
+    ...navSection('catinfo', 'Kategorien', null,
+      filledSources().map((s) => h('div', { class: 'nav-i info', title: s.label },
+        h('span', { class: 'ic' }, iconFor(s.key)), h('span', { class: 'lbl' }, s.label), h('span', { class: 'n' }, s.n)))),
+    ...(I.others_lists?.length ? navSection('others', 'Mappen der anderen', null,
+      I.others_lists.map((l) => navItem(off.has(String(l.id)) ? '⬇' : '👤', `${l.name} (${l.owner})`, l.n, { type: 'list', id: String(l.id) }))) : []),
+    ...navSection('folders', 'Ordner', I.can_upload ? h('button', { title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: (e) => { e.stopPropagation(); newSubfolder(''); } }, '+') : null,
+      [h('div', { class: 'tree', id: 'tree' })]),
+    ...navSection('more', 'Weiteres', null, [
+      navItem('🔗', 'Freigaben', null, { type: 'shares' }),
+      I.owner && I.hidden_n ? navItem('🙈', 'Ausgeblendet', I.hidden_n, { type: 'hidden' }) : null,
+      I.admin && I.auth ? h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); usersDialog(); } },
+        h('span', { class: 'ic' }, '👥'), h('span', { class: 'lbl' }, 'Benutzer')) : null,
+    ].filter(Boolean)),
+    isInstalled() ? null : h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); installHelp(); } },
+      h('span', { class: 'ic' }, '📲'), h('span', { class: 'lbl' }, 'Auf den Startbildschirm')),
+  ];
+  if (I.auth) kids.push(h('button', { class: 'nav-i', onclick: async () => { await api('logout'); location.reload(); } },
+    h('span', { class: 'ic' }, '⎋'), h('span', { class: 'lbl' }, 'Abmelden')));
+  nav.replaceChildren(...kids.filter(Boolean));
+  renderTree();
+}
+
+const iconFor = (k) => ({ gs: '🪗', gsb: '🪗', noten: '𝄞', texte: '✎', gitarre: '🎸', videos: '▶', up: '⬆', audio: '🎧', sonstiges: '📎' }[k] || '•');
+
+async function renderTree() {
+  if (!S.folders) {
+    try { S.folders = await api('folders'); } catch { return; }
+  }
+  const byParent = {};
+  for (const f of S.folders) (byParent[f.parent] ||= []).push(f);
+  const tree = $('tree');
+  if (!tree) return;
+  const out = [];
+  const walk = (parent, depth) => {
+    for (const f of byParent[parent] || []) {
+      const hasKids = !!byParent[f.path];
+      const open = S.open.has(f.path);
+      const on = S.view.type === 'folder' && S.view.id === f.path;
+      const label = depth === 0 ? (S.info.sources.find((s) => s.key === f.src)?.label || f.name) : f.name;
+      out.push(h('div', { class: 'nav-i' + (on ? ' on' : ''), style: `padding-left:${6 + depth * 14}px`, role: 'button' },
+        h('span', {
+          class: 'tw', onclick: (e) => {
+            e.stopPropagation();
+            open ? S.open.delete(f.path) : S.open.add(f.path);
+            localStorage.setItem('nm.open', JSON.stringify([...S.open]));
+            renderTree();
+          },
+        }, hasKids ? (open ? '▾' : '▸') : ''),
+        h('span', { class: 'lbl', title: f.path, onclick: () => {
+          // nochmal auf den gewählten Ordner tippen: Unterordner auf-/zuklappen
+          if (on && hasKids) {
+            open ? S.open.delete(f.path) : S.open.add(f.path);
+            localStorage.setItem('nm.open', JSON.stringify([...S.open]));
+            return renderTree();
+          }
+          if (hasKids) { S.open.add(f.path); localStorage.setItem('nm.open', JSON.stringify([...S.open])); }
+          setView({ type: 'folder', id: f.path });
+        } }, label),
+        h('span', { class: 'n' }, f.n)));
+      if (hasKids && open) walk(f.path, depth + 1);
+    }
+  };
+  walk('', 0);
+  tree.replaceChildren(...out);
+  tree.querySelector('.nav-i.on')?.scrollIntoView({ block: 'nearest' });
+}
+
+// --------------------------------------------------------------- Laden & Anzeigen
+async function refresh(more = false) {
+  const v = S.view;
+  if (!more) S.limit = 200;
+  closeDetailIfGone();
+  if (v.type === 'list') return showList();
+  if (v.type === 'shares') return showShares();
+  if (v.type === 'tree') return showTreeView();
+  const params = { q: S.q, in: S.scope, limit: S.limit };
+  // beim Suchen ist „Beste Treffer zuerst“ vorbelegt
+  params.sort = S.sort || 'rank';   // „Beste Treffer zuerst“ ist vorbelegt (ohne Suche: wie Titel A–Z)
+  if (S.minr) params.minr = S.minr;
+  const src = new Set(S.f.src);
+  if (v.type === 'src') src.add(v.id);
+  if (src.size) params.src = [...src].join(',');
+  if (S.f.dance.size) params.dance = [...S.f.dance].join(',');
+  if (S.f.tag.size) params.tag = [...S.f.tag].join(',');
+  if (S.f.kind.size) params.kind = [...S.f.kind].join(',');
+  for (const k of ['author', 'psource', 'rights']) if (S.f[k].size) params[k] = [...S.f[k]][0];
+  if (v.type === 'folder') params.folder = v.id;
+  if (v.type === 'stars') params.special = 'stars';
+  if (v.type === 'recent') { params.special = 'recent'; if (!S.sort) params.sort = 'opened'; }
+  if (v.type === 'uploads') { params.special = 'uploads'; if (!S.sort) params.sort = 'new'; }
+  if (v.type === 'hidden') params.special = 'hidden';
+  const seq = (refresh.seq = (refresh.seq || 0) + 1);
+  let r;
+  try { r = await api('search', params); } catch (e) { return showError(e); }
+  if (seq !== refresh.seq) return;
+  S.items = r.items;
+  S.total = r.total;
+  S.facetDances = r.dances || null;
+  S.listData = null;
+  renderHead();
+  renderFilters();
+  renderRows();
+}
+
+function showError(e) {
+  $('results').replaceChildren(h('div', { class: 'empty' }, navigator.onLine ? 'Fehler: ' + e.message
+    : 'Offline – diese Ansicht ist nicht gespeichert. Offline verfügbar sind Mappen, die du „offline gespeichert“ hast.'));
+}
+
+function viewTitle() {
+  const v = S.view;
+  if (v.type === 'all') return 'Alle';
+  if (v.type === 'stars') return 'Favoriten';
+  if (v.type === 'recent') return 'Zuletzt geöffnet';
+  if (v.type === 'uploads') return 'Hochgeladen';
+  if (v.type === 'hidden') return 'Ausgeblendet (nur online)';
+  if (v.type === 'src') return S.info.sources.find((s) => s.key === v.id)?.label || v.id;
+  if (v.type === 'folder') return v.id.split('/').slice(1).join(' › ') || (S.info.sources.find((s) => s.key === v.id)?.label ?? v.id);
+  if (v.type === 'shares') return 'Freigaben';
+  if (v.type === 'tree') return 'Struktur';
+  if (v.type === 'list') return S.listData?.list.name || 'Mappe';
+  return '';
+}
+
+function renderHead() {
+  $('viewTitle').textContent = viewTitle();
+  // „Alle“ + Anzahl über dem Filter ist überflüssig – dort ausblenden
+  const vt = document.querySelector('.vh-title');
+  vt.hidden = S.view.type === 'all';
+  // eingeschränkte Ansicht (Mappe, Ordner, Favoriten …): daneben immer zurück zu „Alle“
+  vt.querySelector('.to-all')?.remove();
+  // Suchfeld zeigt, wo gesucht wird
+  $('q').placeholder = S.view.type === 'folder' ? `In „${S.view.id.split('/').pop()}“ und Unterordnern suchen …`
+    : S.view.type === 'all' ? 'Suchen: Titel, Ordner, Text …' : `In „${viewTitle()}“ suchen …`;
+  if (!vt.hidden) vt.append(h('button', { class: 'btn primary to-all', title: 'Einschränkung beenden – alle Stücke zeigen (Filter bleiben)', onclick: () => setView({ type: 'all' }) }, '♫ Alle'));
+  renderFolderBar();
+  const n = S.view.type === 'list' ? filteredListItems().length : S.total;
+  $('count').textContent = n === 1 ? '1 Eintrag' : `${n} Einträge`;
+  const acts = [];
+  const items = currentItems();
+  if (S.view.type === 'list') {
+    const L = S.listData.list;
+    const off = offlineLists().has(String(L.id));
+    acts.push(
+      h('button', { class: 'btn sm', onclick: () => makeOffline(L, S.listData.items) }, off ? '⬇ Offline aktualisieren' : '⬇ Offline speichern'));
+    // Mappe eines anderen Benutzers: nur ansehen
+    if ((L.user ?? '') !== (S.info.ukey ?? '')) acts.push(h('span', { class: 'badge', title: 'Mappe eines anderen Benutzers – nur ansehen' }, '👤 nur ansehen'));
+    else acts.push(
+      h('button', { class: 'btn sm' + (S.ordering ? ' primary' : ''), title: 'Spielfolge festlegen: Stücke mit ▲ ▼ verschieben (wird sofort gespeichert)', onclick: () => {
+        if (!S.ordering && (S.q || S.f.dance.size || S.f.tag.size)) return toast('Zum Sortieren erst Suche/Filter leeren');
+        S.ordering = !S.ordering; renderList();
+      } }, S.ordering ? '✓ Reihenfolge fertig' : '↕ Reihenfolge'),
+      h('button', { class: 'btn sm', title: 'Mitspieler wählen ihr Instrument und sehen ihre Stimme', onclick: () => shareDialog(null, L) }, '🔗 Für Mitspieler freigeben'),
+      !S.info.can_upload ? null : h('button', { class: 'btn sm', title: 'Noten hochladen und gleich in diese Mappe legen', onclick: () => startUpload([], { listId: L.id }) }, '⬆ Hochladen'),
+      h('button', { class: 'btn sm', title: 'Stück ohne Noten als Hinweis eintragen (z. B. auswendig gespielt)', onclick: () => textItemDialog(null, L) }, '📝 Ohne Noten'),
+      h('button', { class: 'btn sm', onclick: () => listMenu(L) }, '⋯'),
+    );
+  } else if (S.view.type !== 'shares' && S.view.type !== 'tree') {
+    acts.push(h('button', { class: 'btn sm' + (S.picking ? ' primary' : ' quiet'), onclick: () => { S.picking = !S.picking; S.picked.clear(); renderHead(); renderRows(); } },
+      S.picking ? `✓ ${S.picked.size} ausgewählt` : '☐ Auswählen'));
+    if (S.picking && items.length) {
+      const all = items.every((i) => S.picked.has(i.uid));
+      acts.push(h('button', { class: 'btn sm', title: 'Alle Einträge dieser Ansicht auswählen', onclick: async () => {
+        // noch nicht alle geladen (z. B. großer Ordner): erst alle holen
+        if (!all && S.total > S.items.length) { S.limit = Math.min(S.total, 2000); await refresh(true); }
+        if (all) S.picked.clear(); else currentItems().forEach((i) => S.picked.add(i.uid));
+        renderHead(); renderRows();
+      } }, all ? '☐ Keine' : '☑ Alle'));
+    }
+    if (S.picking && S.picked.size) acts.push(h('button', { class: 'btn sm primary', onclick: () => addToListDialog([...S.picked]) }, '+ Zur Mappe'));
+    const delUids = items.filter((i) => S.picked.has(i.uid) && i.can_delete).map((i) => i.uid);
+    if (S.picking && S.picked.size) acts.push(h('button', { class: 'btn sm', title: 'Komponist, Quelle und Rechte für alle ausgewählten Stücke setzen', onclick: () => bulkInfoDialog([...S.picked]) }, `✎ Angaben (${S.picked.size})`));
+    if (S.picking && S.picked.size && S.info.owner) {
+      const back = S.view.type === 'hidden';
+      acts.push(h('button', { class: 'btn sm', title: back ? 'Wieder in der App zeigen' : 'Nur in der App ausblenden – die Originale am PC bleiben',
+        onclick: () => hideItems([...S.picked], !back) }, `${back ? '👁 Wieder zeigen' : '🙈 Ausblenden'} (${S.picked.size})`));
+    }
+    if (S.picking && delUids.length) acts.push(h('button', { class: 'btn sm danger', title: 'Ausgewählte hochgeladene Dateien löschen', onclick: () => deleteUploads(delUids) }, `🗑 Löschen (${delUids.length})`));
+    if (!S.picking && items.length && S.view.type !== 'recent')
+      acts.push(h('button', { class: 'btn sm quiet', title: 'Alle angezeigten Einträge in eine Mappe übernehmen', onclick: () => addToListDialog(items.map((i) => i.uid)) }, '+ Alle zur Mappe'));
+  }
+  $('viewActions').replaceChildren(...acts);
+}
+
+// Ordneransicht: Pfad zum Anklicken (Alle › Griffschrift › … ), eine Ebene höher, Unterordner
+function renderFolderBar() {
+  let bar = $('folderBar');
+  if (!bar) {
+    bar = h('div', { id: 'folderBar' });
+    $('viewHead').after(bar);
+  }
+  const v = S.view;
+  if (v.type !== 'folder' || !v.id) { bar.hidden = true; return bar.replaceChildren(); }
+  bar.hidden = false;
+  const parts = v.id.split('/');
+  const srcLabel = S.info.sources.find((s) => s.key === parts[0])?.label || parts[0];
+  const crumbs = [h('button', { class: 'crumb', onclick: () => setView({ type: 'all' }) }, '🏠 Alle')];
+  parts.forEach((name, i) => {
+    const path = parts.slice(0, i + 1).join('/');
+    const last = i === parts.length - 1;
+    crumbs.push(h('span', { class: 'csep' }, '›'),
+      h('button', { class: 'crumb' + (last ? ' on' : ''), disabled: last, onclick: () => setView({ type: 'folder', id: path }) }, i === 0 ? srcLabel : name));
+  });
+  const up = parts.length > 1 ? { type: 'folder', id: parts.slice(0, -1).join('/') } : { type: 'all' };
+  const subs = (S.folders || []).filter((f) => f.parent === v.id).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  bar.replaceChildren(...[
+    h('div', { class: 'crumbs' }, h('button', { class: 'btn sm', title: 'Eine Ebene höher', onclick: () => setView(up) }, '⬆ Ebene höher'), ...crumbs),
+    h('div', { class: 'crumbs' },
+      S.info.can_upload ? h('button', { class: 'btn sm', title: 'Noten in diesen Ordner hochladen', onclick: () => startUpload([], { folder: v.id }) }, '⤒ Hier hochladen') : null,
+      S.info.can_upload ? h('button', { class: 'btn sm', title: 'Neuen Unterordner anlegen', onclick: () => newSubfolder(v.id) }, '+ Unterordner') : null),
+    subs.length ? h('div', { class: 'subfolders' }, h('span', { class: 'muted' }, 'Unterordner:'),
+      ...subs.map((f) => h('button', { class: 'chip', onclick: () => setView({ type: 'folder', id: f.path }) }, '📁 ' + f.name, h('small', {}, f.n)))) : null,
+  ].filter(Boolean));
+  if (!S.folders) api('folders').then((r) => { S.folders = r; if (S.view === v) renderFolderBar(); }).catch(() => {});
+}
+
+async function newSubfolder(parent) {
+  const name = await dialog((done) => {
+    const inp = h('input', { type: 'text', placeholder: 'z. B. Weihnachtslieder', onkeydown: (e) => e.key === 'Enter' && done(inp.value) });
+    setTimeout(() => inp.focus(), 50);
+    const where = parent ? 'in ' + parent.split('/').map((x, i) => i ? x : (S.info.sources.find((s) => s.key === x)?.label || x)).join(' › ')
+      : 'Oberste Ebene – der Hauptordner wird zugleich ein neuer Suchbegriff/Filter (wie Griffschrift, Noten …) und erscheint links und bei der Suche.';
+    return [h('h3', {}, parent ? 'Neuer Unterordner' : 'Neuer Hauptordner (Kategorie)'), h('p', { class: 'hint' }, where), inp,
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: () => done(inp.value) }, 'Anlegen'))];
+  });
+  if (!name?.trim()) return;
+  try {
+    const r = await api('vfolder_create', {}, { path: (parent ? parent + '/' : '') + name.trim() });
+    S.folders = null;
+    if (!parent) await loadInfo();   // neue Kategorie
+    S.folders = await api('folders');
+    setView({ type: 'folder', id: r.path });
+  } catch (e) { toast(e.message); }
+}
+
+function renderFilters() {
+  const I = S.info;
+  const box = $('filters');
+  if (S.view.type === 'shares' || S.view.type === 'tree') return box.replaceChildren();
+  const chip = (set, key, label, n) => h('button', {
+    class: 'chip' + (set.has(key) ? ' on' : ''),
+    onclick: () => { set.has(key) ? set.delete(key) : set.add(key); S.view.type === 'list' ? renderList() : refresh(); },
+  }, label, n ? h('small', {}, n) : null);
+  const out = [];
+  if (S.view.type !== 'src' && S.view.type !== 'list') {
+    for (const s of filledSources()) {
+      const c = chip(S.f.src, s.key, s.label);
+      c.title = s.n === 1 ? '1 Eintrag' : `${s.n} Einträge`;   // Anzahl beim Darüberfahren
+      out.push(c);
+    }    out.push(h('span', { class: 'fsep' }));
+  }
+  // nur Tanzarten anbieten, die es in der aktuellen Auswahl gibt (gewählte bleiben stehen)
+  const have = S.view.type === 'list'
+    ? new Set((S.listData?.items || []).map((x) => x.dance).filter(Boolean))
+    : S.facetDances ? new Set(Object.keys(S.facetDances)) : null;
+  const dances = Object.entries(I.dances).filter(([d]) => !have || have.has(d) || S.f.dance.has(d));
+  for (const [d] of dances.slice(0, S.showAllDances ? 99 : 6)) out.push(chip(S.f.dance, d, d));
+  if (dances.length > 6) out.push(h('button', { class: 'chip', onclick: () => { S.showAllDances = !S.showAllDances; renderFilters(); } }, S.showAllDances ? '‹ weniger' : '… mehr'));
+  if (S.view.type !== 'list') {
+    out.push(h('span', { class: 'fsep' }));
+    const sel = h('select', { class: 'sortsel', onchange: (e) => { S.sort = e.target.value; refresh(); } },
+      ...[['rank', 'Beste Treffer zuerst'], ['title', 'Titel A–Z'], ['rating', 'Beste Bewertung zuerst'], ['folder', 'Ordner'], ['dance', 'Tanzart'], ['new', 'Neueste zuerst']]
+        .map(([v, l]) => h('option', { value: v, selected: (S.sort || 'rank') === v }, l)));
+    out.push(sel);
+    // Bewertung: schwächere Fassungen ausblenden
+    out.push(h('select', { class: 'sortsel', title: 'Nach Bewertung filtern (unbewertete bleiben sichtbar)', onchange: (e) => { S.minr = e.target.value; localStorage.setItem('nm.minr', S.minr); refresh(); } },
+      ...[['', 'Bewertung: alle'], ['2', 'ab ★★'], ['3', 'ab ★★★'], ['4', 'ab ★★★★'], ['5', 'nur ★★★★★'], ['rated', 'nur bewertete']]
+        .map(([v, l]) => h('option', { value: v, selected: (S.minr || '') === v }, l))));
+  }
+  const any = S.f.src.size + S.f.dance.size + S.f.tag.size + S.f.author.size + S.f.psource.size + S.f.rights.size;
+  if (any) out.push(h('button', { class: 'chip', onclick: () => { clearFilters(); S.view.type === 'list' ? renderList() : refresh(); } }, '✕ Filter löschen'));
+  box.replaceChildren(...out);
+}
+
+function currentItems() {
+  return S.view.type === 'list' ? filteredListItems().filter((i) => !i.missing) : S.items;
+}
+
+function snippetNode(s) {
+  const out = [];
+  s.split(/(«[^»]*»)/).forEach((p) => out.push(p.startsWith('«') ? h('mark', {}, p.slice(1, -1)) : p));
+  return h('div', { class: 'r-snip' }, ...out);
+}
+
+function thumbNode(it) {
+  const t = h('div', { class: 'thumb' });
+  if (it.textonly) { t.textContent = '📝'; return t; }
+  if (it.thumb) t.append(h('img', { src: it.thumb, loading: 'lazy', alt: '' }));
+  else t.textContent = (it.ext || '').replace('.', '').toUpperCase() || '?';
+  return t;
+}
+
+function rowNode(it, i, list) {
+  const inList = !!list;
+  const picked = S.picked.has(it.uid);
+  const row = h('div', {
+    class: 'row' + (S.sel === it.uid ? ' sel' : ''),
+    'data-uid': it.uid, 'data-item': it.item || '',
+    onclick: (e) => {
+      if (S.picking) { picked ? S.picked.delete(it.uid) : S.picked.add(it.uid); renderHead(); renderRows(); return; }
+      if (it.textonly) return textItemDialog(it);
+      openDetail(it);
+    },
+    ondblclick: () => !it.missing && openViewer(list || S.items, i),
+  });
+  if (inList) {
+    // Reihenfolge (Spielfolge): Nummer, ziehen ⋮⋮ oder im Modus „Reihenfolge“ mit ▲ ▼
+    const pos = S.listData ? S.listData.items.indexOf(it) : -1;
+    if (S.ordering && pos >= 0) {
+      const move = async (e, to) => {
+        e.stopPropagation();
+        const arr = S.listData.items;
+        to = Math.max(0, Math.min(arr.length - 1, to));
+        if (to === pos) return;
+        arr.splice(to, 0, arr.splice(pos, 1)[0]);
+        renderList();
+        await api('list_reorder', {}, { id: S.listData.list.id, items: arr.map((x) => x.item) });
+      };
+      row.append(h('span', { class: 'ord' },
+        h('button', { class: 'btn sm', title: 'An den Anfang', disabled: pos === 0, onclick: (e) => move(e, 0) }, '⤒'),
+        h('button', { class: 'btn sm', title: 'Eins nach oben', disabled: pos === 0, onclick: (e) => move(e, pos - 1) }, '▲'),
+        h('button', { class: 'btn sm', title: 'Eins nach unten', disabled: pos === S.listData.items.length - 1, onclick: (e) => move(e, pos + 1) }, '▼')));
+    } else {
+      row.append(h('span', { class: 'drag', title: 'Ziehen zum Sortieren', onpointerdown: (e) => startDrag(e, row) }, '⋮⋮'));
+    }
+    if (pos >= 0 && S.ordering) {
+      // Position direkt eingeben: Stück wird dort eingereiht, alles neu nummeriert
+      row.append(h('input', { class: 'posin', type: 'number', min: 1, max: S.listData.items.length, value: pos + 1, title: 'Neue Position eingeben (Enter)',
+        onclick: (e) => e.stopPropagation(),
+        onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
+        onchange: async (e) => {
+          const arr = S.listData.items;
+          const to = Math.max(1, Math.min(arr.length, parseInt(e.target.value, 10) || pos + 1)) - 1;
+          if (to === pos) { e.target.value = pos + 1; return; }
+          arr.splice(to, 0, arr.splice(pos, 1)[0]);
+          renderList();
+          await api('list_reorder', {}, { id: S.listData.list.id, items: arr.map((x) => x.item) });
+          toast(`Auf Platz ${to + 1} verschoben`, 1200);
+        } }));
+    } else if (pos >= 0) row.append(h('span', { class: 'posnr' }, pos + 1 + '.'));
+  }
+  if (S.picking) row.append(h('button', { class: 'chk' + (picked ? ' on' : '') }, picked ? '✓' : ''));
+  const sub = [
+    h('span', { class: 'badge k-' + (it.cat || it.src) }, it.label || ''),
+    it.instrument && !CAT_INST_IMPLIED[it.cat]?.includes(it.instrument) ? h('span', { class: 'badge inst' }, it.instrument) : null,
+    it.upload ? h('span', { class: 'badge up', title: 'Im Browser hochgeladen' }, '⬆') : null,
+    it.rights === 'frei' ? h('span', { class: 'badge free', title: 'Frei von Rechten Dritter' }, '✓ frei') : null,
+    it.dance ? h('span', { class: 'badge' }, it.dance) : null,
+    it.rating ? h('span', { class: 'rating-mini', title: `Deine Bewertung: ${it.rating} von 5` }, '★'.repeat(it.rating)) : null,
+    it.variants ? h('span', { class: 'badge', title: it.variants.map((v) => v.variant || 'ganzes Stück').join(', ') }, `${it.variants.length} Varianten`)
+      : it.variant ? h('span', { class: 'badge' }, it.variant) : null,
+    it.pages > 1 ? h('span', {}, it.pages + ' S.') : null,
+    it.versions ? h('span', { title: 'Weitere Fassungen dieses Stücks (Griffschrift, Text, Noten …)' }, `+${it.versions} Fassung${it.versions > 1 ? 'en' : ''}`) : null,
+    // Ordnerpfad nur zur Info (am Handy/Tablet ausgeblendet); in den Ordner springen geht im Eigenschaften-Fenster
+    !it.folder ? null : h('span', { class: 'path' }, '📁 ' + it.folder),
+    it.linked?.length ? h('span', { class: 'linkedinfo', title: 'Gelöschte Kopien lagen in: ' + it.linked.join(', ') }, '↪ auch: ' + it.linked.map((x) => x.split('/').pop()).join(', ')) : null,
+    it.also?.length ? h('span', { title: 'Auch in: ' + it.also.join(', ') }, `· auch in ${it.also.length} weiteren Ordner${it.also.length > 1 ? 'n' : ''}`) : null,
+    it.missing ? h('span', { class: 'badge' }, 'Datei fehlt') : null,
+    it.textonly ? h('span', { class: 'badge textonly' }, '📝 ohne Noten') : null,
+    it.hitpage ? h('button', { class: 'heftref pathlink', title: 'Im Heft auf dieser Seite öffnen', onclick: (e) => { e.stopPropagation(); openViewer([it], 0); } }, `🔎 gefunden auf S. ${it.hitpage} – öffnen`) : null,
+    // Stück in einem Heft: direkt auf seiner Seite öffnen (ohne Umweg über das Eigenschaften-Fenster)
+    it.heft ? h('button', { class: 'heftref pathlink', title: 'Direkt im Heft auf dieser Seite öffnen', onclick: (e) => { e.stopPropagation(); openViewer([it], 0); } },
+      `📖 ${it.heft}, S. ${it.from}${it.to > it.from ? '–' + it.to : ''} ▶`) : null,
+    !it.heft && it.nparts ? h('span', { class: 'heftref', title: 'Ganzes Heft mit mehreren Stücken' }, `📖 Heft · ${it.nparts} Stücke`) : null,
+  ];
+  row.append(
+    thumbNode(it),
+    h('div', { class: 'r-main' },
+      h('div', { class: 'r-title' }, it.title),
+      h('div', { class: 'r-sub' }, ...sub),
+      it.note ? h('div', { class: 'r-snip' }, '✎ ' + it.note) : null,
+      it.snippet ? snippetNode(it.snippet) : null),
+    !it.missing ? h('button', {
+      class: 'star-btn fav' + (it.star ? ' on' : ''), title: it.star ? 'Favorit – entfernen' : 'Zu den Favoriten',
+      onclick: async (e) => {
+        e.stopPropagation();
+        it.star = !it.star;
+        if (inList) await api('item_update', {}, { item: it.item, star: it.star });
+        else await api('star', {}, { uid: it.uid, on: it.star });
+        e.target.classList.toggle('on', it.star);
+        e.target.textContent = it.star ? '♥' : '♡';
+        if (!inList) loadInfo();
+      },
+    }, it.star ? '♥' : '♡') : null,
+  );
+  return row;
+}
+
+function renderRows() {
+  const res = $('results');
+  const items = S.items;
+  if (!items.length) {
+    const active = [...S.f.src].map((k) => S.info.sources.find((s) => s.key === k)?.label || k).concat([...S.f.dance], [...S.f.tag]);
+    return res.replaceChildren(h('div', { class: 'empty' },
+      S.q ? `Nichts gefunden für „${S.q}“` : 'Keine Einträge',
+      active.length ? h('div', { style: 'margin-top:10px' }, `mit Filter: ${active.join(', ')} `,
+        h('button', { class: 'btn sm', onclick: () => { clearFilters(); refresh(); } }, '✕ Filter löschen')) : null));
+  }
+  const rows = items.map((it, i) => rowNode(it, i, null));
+  if (S.total > items.length) rows.push(h('button', { class: 'btn more', onclick: () => { S.limit += 400; refresh(true); } }, `Weitere ${S.total - items.length} laden`));
+  res.replaceChildren(...rows);
+}
+
+// --------------------------------------------------------------- Listen
+async function showList() {
+  try {
+    S.listData = await api('list_items', { id: S.view.id });
+  } catch (e) {
+    return showError(e);
+  }
+  renderList();
+}
+
+function filteredListItems() {
+  if (!S.listData) return [];
+  const q = S.q.toLowerCase();
+  return S.listData.items.filter((it) =>
+    (!q || (it.title + ' ' + (it.folder || '') + ' ' + (it.note || '')).toLowerCase().includes(q))
+    && (!S.f.dance.size || S.f.dance.has(it.dance))
+    && (!S.f.tag.size || (it.tags || []).some((t) => S.f.tag.has(t))));
+}
+
+function renderList() {
+  renderHead();
+  renderFilters();
+  const items = filteredListItems();
+  const res = $('results');
+  if (!items.length) {
+    return res.replaceChildren(h('div', { class: 'empty' }, S.listData.items.length
+      ? 'Keine Treffer in dieser Mappe.' : 'Diese Mappe ist leer. Füge Stücke über die Suche hinzu (Stück anklicken → „Zur Mappe“, oder „Auswählen“) – oder lade Noten direkt hierher hoch (⬆ Hochladen).'));
+  }
+  const playable = items.filter((i) => !i.missing);
+  res.replaceChildren(...items.map((it) => rowNode(it, playable.indexOf(it), playable)));
+}
+
+function startDrag(e, row) {
+  if (S.q || S.f.dance.size || S.f.tag.size) { toast('Zum Sortieren erst Suche/Filter leeren'); return; }
+  e.preventDefault();
+  e.stopPropagation();
+  const box = $('results');
+  row.classList.add('dragging');
+  const move = (ev) => {
+    const y = ev.clientY;
+    const r = box.getBoundingClientRect();
+    if (y < r.top + 40) box.scrollTop -= 12;
+    if (y > r.bottom - 40) box.scrollTop += 12;
+    const rows = [...box.querySelectorAll('.row')].filter((x) => x !== row);
+    const after = rows.find((x) => { const b = x.getBoundingClientRect(); return y < b.top + b.height / 2; });
+    after ? box.insertBefore(row, after) : box.append(row);
+  };
+  const up = async () => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', up);
+    row.classList.remove('dragging');
+    const order = [...box.querySelectorAll('.row')].map((x) => +x.dataset.item);
+    const byItem = Object.fromEntries(S.listData.items.map((i) => [i.item, i]));
+    S.listData.items = order.map((id) => byItem[id]);
+    await api('list_reorder', {}, { id: S.listData.list.id, items: order });
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', up);
+}
+
+function dialog(build, cls = '') {
+  return new Promise((resolve) => {
+    const d = $('dialog');
+    const box = d.querySelector('.dlg');
+    box.className = 'dlg ' + cls;
+    const done = (v) => { d.hidden = true; d.onclick = null; resolve(v); };
+    box.replaceChildren(...build(done));
+    d.hidden = false;
+    d.onclick = (e) => { if (e.target === d) done(null); };
+    const f = box.querySelector('input,select,textarea');
+    if (f) setTimeout(() => f.focus(), 30);
+  });
+}
+
+async function newListDialog(uids = null) {
+  const name = await dialog((done) => {
+    const inp = h('input', { type: 'text', placeholder: 'z. B. Tanzlmusik 05.12.2026', onkeydown: (e) => e.key === 'Enter' && done(inp.value.trim()) });
+    return [h('h3', {}, 'Neue Mappe'), inp, h('div', { class: 'btns' },
+      h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+      h('button', { class: 'btn primary', onclick: () => done(inp.value.trim()) }, 'Anlegen'))];
+  });
+  if (!name) return null;
+  const r = await api('list_create', {}, { name, uids: Array.isArray(uids) ? uids : [] });
+  S.info.lists = r.lists;
+  renderNav();
+  toast(`Mappe „${name}“ angelegt`);
+  return r.id;
+}
+
+async function addToListDialog(uids) {
+  const id = await dialog((done) => [
+    h('h3', {}, uids.length === 1 ? 'In eine Mappe legen' : `${uids.length} Einträge in eine Mappe legen`),
+    h('div', { class: 'pick' },
+      ...S.info.lists.map((l) => h('button', { class: 'btn', onclick: () => done(l.id) }, '☰ ' + l.name, h('small', { style: 'margin-left:auto;opacity:.6' }, l.n))),
+      h('button', { class: 'btn primary', onclick: () => done('new') }, '+ Neue Mappe …')),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen')),
+  ]);
+  if (!id) return;
+  if (id === 'new') {
+    const nid = await newListDialog(uids);
+    if (nid) { S.picking = false; S.picked.clear(); renderHead(); renderRows(); }
+    return !!nid;
+  }
+  const r = await api('list_add', {}, { id, uids });
+  S.info.lists = r.lists;
+  renderNav();
+  S.picking = false;
+  S.picked.clear();
+  if (S.view.type !== 'list') { renderHead(); renderRows(); }
+  toast(r.added ? `${r.added} hinzugefügt` : 'War schon in der Mappe');
+  return true;
+}
+
+// Details nach „Zur Mappe“ schließen
+const addFromDetail = async (uids) => { if (await addToListDialog(uids)) closeDetail(); };
+
+async function listMenu(L) {
+  const act = await dialog((done) => [
+    h('h3', {}, L.name),
+    h('div', { class: 'pick' },
+      h('button', { class: 'btn', onclick: () => done('rename') }, '✎ Umbenennen'),
+      h('button', { class: 'btn', onclick: () => done('sort') }, 'A–Z alphabetisch sortieren'),
+      offlineLists().has(String(L.id)) ? h('button', { class: 'btn', onclick: () => done('unoffline') }, '⬇ Offline-Kopie entfernen') : null,
+      h('button', { class: 'btn danger', onclick: () => done('delete') }, '🗑 Mappe löschen')),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Schließen')),
+  ]);
+  if (act === 'rename') {
+    const name = await dialog((done) => {
+      const inp = h('input', { type: 'text', value: L.name, onkeydown: (e) => e.key === 'Enter' && done(inp.value.trim()) });
+      return [h('h3', {}, 'Mappe umbenennen'), inp, h('div', { class: 'btns' },
+        h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'), h('button', { class: 'btn primary', onclick: () => done(inp.value.trim()) }, 'Speichern'))];
+    });
+    if (name) { S.info.lists = (await api('list_rename', {}, { id: L.id, name })).lists; renderNav(); showList(); }
+  } else if (act === 'sort') {
+    const items = [...S.listData.items].sort((a, b) => a.title.localeCompare(b.title, 'de'));
+    await api('list_reorder', {}, { id: L.id, items: items.map((i) => i.item) });
+    showList();
+  } else if (act === 'unoffline') {
+    await dropOffline(L, S.listData.items);
+  } else if (act === 'delete') {
+    const ok = await dialog((done) => [h('h3', {}, `Mappe „${L.name}“ löschen?`),
+      h('p', {}, 'Die Dateien selbst bleiben natürlich erhalten.'),
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: () => done(true) }, 'Löschen'))]);
+    if (ok) { S.info.lists = (await api('list_delete', {}, { id: L.id })).lists; setView({ type: 'all' }); }
+  }
+}
+
+// --------------------------------------------------------------- Offline
+async function makeOffline(L, items) {
+  if (!('caches' in window)) return toast('Dieser Browser kann nichts offline speichern.');
+  const cache = await caches.open(FILE_CACHE);
+  const urls = items.filter((i) => i.url).flatMap((i) => [i.url, i.thumb].filter(Boolean));
+  let n = 0, fail = 0;
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, { cache: 'reload' });
+      if (r.ok) await cache.put(u, r); else fail++;
+    } catch { fail++; }
+    n++;
+    if (n % 5 === 0) toast(`Offline speichern … ${n}/${urls.length}`, 5000);
+  }
+  // Listeninhalt selbst wird vom Service Worker mitgespeichert
+  await fetch('api.php?' + new URLSearchParams({ a: 'list_items', id: L.id })).catch(() => {});
+  const set = offlineLists();
+  set.add(String(L.id));
+  localStorage.setItem('nm.offline', JSON.stringify([...set]));
+  if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+  renderNav();
+  renderHead();
+  toast(fail ? `Offline gespeichert, ${fail} Dateien fehlgeschlagen` : `„${L.name}“ ist jetzt offline verfügbar`, 3500);
+}
+
+async function dropOffline(L, items) {
+  const cache = await caches.open(FILE_CACHE);
+  for (const i of items) { if (i.url) await cache.delete(i.url); }
+  const set = offlineLists();
+  set.delete(String(L.id));
+  localStorage.setItem('nm.offline', JSON.stringify([...set]));
+  renderNav();
+  renderHead();
+  toast('Offline-Kopie entfernt');
+}
+
+// --------------------------------------------------------------- Details
+function closeDetail() {
+  // war die Detailansicht im Verlauf eingetragen, über „Zurück“ schließen
+  if (!$('detail').hidden && history.state?.nmDetail && !history.state?.nmViewer) { history.back(); return; }
+  hideDetail();
+}
+
+function hideDetail() {
+  $('detail').hidden = true;
+  S.sel = null;
+  document.querySelectorAll('.row.sel').forEach((r) => r.classList.remove('sel'));
+}
+function closeDetailIfGone() { if (!$('detail').hidden && !S.sel) hideDetail(); }
+
+async function openDetail(it) {
+  S.sel = it.uid;
+  S.detailItem = it;
+  document.querySelectorAll('.row').forEach((r) => r.classList.toggle('sel', r.dataset.uid === it.uid));
+  const d = $('detail');
+  if (d.hidden) history.pushState({ nmDetail: 1 }, '', location.href);
+  d.hidden = false;
+  d.replaceChildren(h('div', { class: 'empty' }, 'Lädt …'));
+  let f;
+  try { f = await api('file', { uid: it.uid, h: it.key || it.sha1 }); } catch (e) {
+    f = { ...it, folders: [], versions: [], lists: [], meta: {}, offline: true };
+  }
+  if (S.sel !== it.uid) return;
+  const queue = currentItems();
+  const qi = queue.findIndex((x) => x.uid === it.uid);
+  const open = () => qi >= 0 ? openViewer(queue, qi) : openViewer([f], 0);
+  d.replaceChildren(...[
+    h('div', { class: 'd-head' },
+      // Titel direkt hier ändern (Enter oder Feld verlassen = speichern)
+      f.kind === 'text' ? h('h2', {}, f.title) : h('input', { class: 'd-title-in', type: 'text', value: f.title, title: 'Titel ändern',
+        onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') { e.target.value = f.title; e.target.blur(); } },
+        onchange: (e) => { const v = e.target.value.trim(); if (v && v !== f.title) { f.title = v; saveInline(f, it); } else e.target.value = f.title; } }),
+      h('button', { class: 'icon-btn', title: 'Schließen', onclick: closeDetail }, '✕')),
+    f.kind === 'text' ? null : h('div', { class: 'd-rate' }, h('span', { class: 'hint' }, 'Bewertung:'),
+      ratingNode(f.rating || 0, (r) => rateItem(f, r, it))),
+    h('div', { class: 'd-prev', onclick: open, title: 'Öffnen' },
+      f.thumb ? h('img', { src: f.thumb, alt: '' }) : h('div', { class: 'empty' }, f.kind === 'video' ? '▶ Video' : (f.ext || '').toUpperCase())),
+    h('div', { class: 'd-actions' },
+      f.url ? h('button', { class: 'btn primary', onclick: open }, '▶ Öffnen') : h('span', { class: 'badge' }, 'Nicht auf diesem Server'),
+      h('button', { class: 'btn', onclick: () => addFromDetail([f.uid]) }, '+ Zur Mappe'),
+      f.url ? h('button', { class: 'btn', onclick: () => shareDialog(f) }, '⤴ Senden / Teilen') : null,
+      f.url ? h('a', { class: 'btn', href: f.url + '&dl=1', download: f.name }, '⬇ Laden') : null,
+      h('button', { class: 'btn', title: 'Angaben korrigieren', onclick: () => editDialog(f) }, '✎'),
+      // in einer Mappe geöffnet: Eintrag aus dieser Mappe nehmen (die Noten selbst bleiben)
+      S.view.type === 'list' && it.item ? h('button', { class: 'btn danger', title: 'Aus dieser Mappe entfernen – die Noten bleiben erhalten', onclick: async () => {
+        await api('list_remove', {}, { item: it.item });
+        toast(`Aus „${S.listData?.list.name || 'Mappe'}“ entfernt`);
+        closeDetail();
+        await loadInfo();
+        showList();
+      } }, '➖ Aus Mappe entfernen') : null,
+      f.can_delete ? h('button', { class: 'btn danger', title: 'Hochgeladene Datei vom Server löschen', onclick: () => deleteUpload(f) }, '🗑 Datei löschen') : null,
+      S.info.owner && !f.upload ? h('button', { class: 'btn', title: f.hidden ? 'Wieder in der App zeigen' : 'Nur in der App ausblenden – das Original am PC bleibt',
+        onclick: () => hideItems([f.uid], !f.hidden) }, f.hidden ? '👁 Wieder zeigen' : '🙈 Ausblenden') : null),
+    h('div', { class: 'card' }, h('h3', {}, 'Angaben', h('small', { class: 'hint', style: 'font-weight:400;margin-left:8px' }, 'direkt änderbar')), h('dl', { class: 'kv kv-edit' },
+      ...inlineFields(f, it),
+      ...kv('Datei', f.name), ...kv('Größe', f.size ? fmtSize(f.size) + (f.pages ? ` · ${f.pages} Seite${f.pages > 1 ? 'n' : ''}` : '') : ''),
+      ...kv('Geändert', f.mtime ? fmtDate(f.mtime) : ''),
+      ...Object.entries(f.meta || {}).flatMap(([k, v]) => kv(k, v)))),
+    it.variants ? h('div', { class: 'card' }, h('h3', {}, `Varianten (${it.variants.length})`),
+      h('ul', { class: 'linklist' }, ...it.variants.map((v, i) => h('li', {},
+        h('button', { class: 'linkish', onclick: () => openViewer(it.variants, i) }, '▶ ' + (v.variant || 'ganzes Stück')),
+        h('span', { style: 'margin-left:auto;color:var(--muted);font-size:12px' }, fmtSize(v.size))))),
+      h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => addFromDetail(it.variants.map((v) => v.uid)) }, '+ alle Varianten zur Mappe')) : null,
+    f.folders?.length ? h('div', { class: 'card' }, h('h3', {}, f.folders.length > 1 ? `Liegt in ${f.folders.length} Ordnern` : 'Ordner'),
+      h('ul', { class: 'linklist' }, ...f.folders.map((x) => h('li', {}, h('button', { class: 'linkish', title: x.linked ? 'Frühere Kopie „' + x.name + '“ (gelöscht, hier verknüpft)' : '', onclick: () => setView({ type: 'folder', id: x.folder }) }, (x.linked ? '↪ ' : '📁 ') + x.folder))))) : null,
+    f.heft_item ? h('div', { class: 'card' }, h('h3', {}, 'Aus dem Heft'),
+      h('ul', { class: 'linklist' }, h('li', {},
+        h('button', { class: 'linkish', onclick: () => openDetail(f.heft_item) }, '📖 ' + f.heft_item.title),
+        h('span', { style: 'color:var(--muted)' }, `S. ${f.from}–${f.to}`),
+        h('button', { class: 'btn sm', style: 'margin-left:auto', onclick: () => openViewer([f.heft_item], 0) }, 'ganzes Heft'))),
+      h('div', { style: 'font-size:12px;color:var(--muted);margin-top:6px' },
+        f.part_src === 'eigen' ? 'Aus deinem Inhaltsverzeichnis.' : f.part_src === 'lesezeichen' ? 'Aus den Lesezeichen der PDF.' : 'Automatisch erkannt – kann falsch sein.',
+        ' ', h('button', { class: 'linkish', onclick: () => tocEditor(f.heft_item) }, 'Inhalt bearbeiten'))) : null,
+    f.toc ? tocCard(f) : null,
+    voicesCard(f),
+    f.lists?.length ? h('div', { class: 'card' }, h('h3', {}, 'In meinen Mappen'),
+      h('ul', { class: 'linklist' }, ...f.lists.map((l) => h('li', {}, h('button', { class: 'linkish', onclick: () => setView({ type: 'list', id: String(l.id) }) }, '☰ ' + l.name))))) : null,
+    f.text ? h('details', { class: 'card' }, h('summary', {}, f.text_source === 'ocr' ? 'Erkannter Text (OCR, ungenau)' : 'Text aus der Datei'),
+      h('pre', { class: 'ocr' }, f.text)) : null,
+  ].filter(Boolean));
+}
+const kv = (k, v) => v ? [h('dt', {}, k), h('dd', {}, v)] : [];
+
+/** Angaben im Eigenschaften-Fenster direkt bearbeiten (speichert bei jeder Änderung) */
+function inlineFields(f, it) {
+  if (f.kind === 'text') return [];
+  const save = () => saveInline(f, it);
+  const cat = h('select', { onchange: (e) => { f.cat = e.target.value; f.label = S.info.sources.find((x) => x.key === f.cat)?.label || f.label; save(); } },
+    ...S.info.sources.filter((x) => !x.alias).map((x) => h('option', { value: x.key, selected: x.key === (f.cat || f.src) }, x.label)));
+  const ins = h('select', { onchange: (e) => { f.instrument = e.target.value; save(); } },
+    h('option', { value: '', selected: !f.instrument }, 'alle / Melodie'),
+    ...S.info.instruments.map((x) => h('option', { value: x, selected: x === f.instrument }, x)));
+  const dances = ['Walzer', 'Polka', 'Boarischer', 'Landler', 'Marsch', 'Plattler', 'Schottisch', 'Mazurka', 'Zwiefacher', 'Jodler', ...Object.keys(S.info.dances)]
+    .filter((v, i, a) => a.indexOf(v) === i);
+  if (f.dance && !dances.includes(f.dance)) dances.unshift(f.dance);
+  const dl = h('select', { onchange: (e) => { f.dance = e.target.value; save(); } },
+    h('option', { value: '', selected: !f.dance }, '–'), ...dances.map((x) => h('option', { value: x, selected: x === f.dance }, x)));
+  const tg = h('input', { type: 'text', value: (f.tags || []).join(', '), placeholder: 'z. B. Lied, Hochzeit',
+    onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
+    onchange: (e) => { f.tags = e.target.value.split(',').map((x) => x.trim()).filter(Boolean); save(); } });
+  // Komponist/Autor, Quelle, Rechte – eigene Speicherung (pinfo)
+  const savePi = async (k, v) => {
+    f[k] = v;
+    try {
+      await api('pinfo', {}, { uid: f.uid, [k]: v });
+      if (it) it[k] = v;
+      toast('Gespeichert', 1000);
+      loadInfo();   // Filterlisten (Komponisten, Quellen) auffrischen
+      S.view.type === 'list' ? renderList() : renderRows();
+    } catch (e) { toast(e.message); }
+  };
+  const txt = (k, ph, listId, opts) => h('dd', {},
+    h('input', { type: 'text', value: f[k] || '', placeholder: ph, list: listId,
+      onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
+      onchange: (e) => savePi(k, e.target.value.trim()) }),
+    h('datalist', { id: listId }, ...Object.keys(opts || {}).map((x) => h('option', { value: x }))));
+  const rights = h('select', { onchange: (e) => savePi('rights', e.target.value) },
+    ...[['', '? ungeklärt'], ['frei', '✓ frei von Rechten Dritter'], ['geschuetzt', '© geschützt (Rechte Dritter)']]
+      .map(([v, l]) => h('option', { value: v, selected: (f.rights || '') === v }, l)));
+  return [h('dt', {}, 'Kategorie'), h('dd', {}, cat), h('dt', {}, 'Instrument'), h('dd', {}, ins),
+    h('dt', {}, 'Tanzart'), h('dd', {}, dl), h('dt', {}, 'Merkmale'), h('dd', {}, tg),
+    h('dt', {}, 'Komponist / Autor'), txt('author', 'z. B. Carl Michael Ziehrer, trad.', 'dl-author', S.info.authors),
+    h('dt', { title: 'Wer das Stück umgesetzt/bearbeitet hat oder woher es stammt (z. B. Lehrer, Verlag, ein Heft …)' }, 'Quelle'),
+    txt('source', 'z. B. Lehrer, Verlag, Heft', 'dl-source', S.info.psources),
+    h('dt', {}, 'Rechte'), h('dd', {}, rights)];
+}
+
+async function saveInline(f, it) {
+  try {
+    await api('override', {}, {
+      uid: f.uid, title: f.title, cat: (f.cat || f.src) === f.src ? '' : f.cat,
+      instrument: f.instrument || '-', dance: f.dance || '-', tags: (f.tags || []).join('|') || '-',
+    });
+    if (it) Object.assign(it, { title: f.title, dance: f.dance, tags: f.tags, instrument: f.instrument, cat: f.cat, label: f.label });
+    toast('Gespeichert', 1000);
+    S.view.type === 'list' ? renderList() : renderRows();
+  } catch (e) { toast(e.message); }
+}
+
+// --------------------------------------------------------------- Hefte: Inhalt
+function tocCard(f) {
+  const toc = f.toc || [];
+  return h('div', { class: 'card' },
+    h('h3', {}, toc.length ? `Inhalt (${toc.length} Stücke)` : 'Inhalt'),
+    toc.length ? h('ul', { class: 'linklist toc' }, ...toc.map((x, i) => h('li', {},
+      h('span', { class: 'pg' }, x.from),
+      h('button', { class: 'linkish', onclick: () => openDetail(x) }, x.title),
+      x.dance ? h('span', { class: 'badge' }, x.dance) : null,
+      h('button', { class: 'btn sm', style: 'margin-left:auto', title: 'Ab hier ansehen', onclick: () => openViewer(toc, i) }, '▶'))))
+      : h('div', { style: 'font-size:13px;color:var(--muted)' }, 'Noch kein Inhaltsverzeichnis – einzelne Stücke sind nicht erfasst.'),
+    h('div', { style: 'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center' },
+      h('button', { class: 'btn sm', onclick: () => tocEditor(f) }, '✎ Inhalt bearbeiten'),
+      toc.length ? h('button', { class: 'btn sm', onclick: () => addFromDetail(toc.map((x) => x.uid)) }, '+ alle Stücke zur Mappe') : null,
+      h('span', { style: 'font-size:12px;color:var(--muted)' },
+        f.toc_user ? 'eigenes Verzeichnis' : toc[0]?.part_src === 'lesezeichen' ? 'aus PDF-Lesezeichen' : toc.length ? 'automatisch erkannt' : '')));
+}
+
+async function tocEditor(heft) {
+  let data;
+  try { data = await api('toc_get', { h: heft.sha1 }); } catch (e) { return toast(e.message); }
+  let rows = data.entries.map((e) => ({ t: e.t, p: e.p }));
+  const thumb = (p) => `file.php?thumb=${data.sha1}_p${p}`;
+  const res = await dialog((done) => {
+    const box = h('div', { class: 'toc-rows' });
+    const info = h('div', { class: 'toc-info' });
+    const draw = () => {
+      rows.sort((a, b) => (a.p || 9999) - (b.p || 9999));
+      box.replaceChildren(...rows.map((r, i) => {
+        const img = h('img', { class: 'toc-th', src: r.p ? thumb(r.p) : null, alt: '', loading: 'lazy' });
+        const pg = h('input', {
+          type: 'number', min: 1, max: data.pages, value: r.p || '', class: 'toc-p',
+          onchange: (e) => { r.p = parseInt(e.target.value, 10) || null; if (r.p) img.src = thumb(r.p); },
+        });
+        const tt = h('input', { type: 'text', value: r.t, class: 'toc-t', oninput: (e) => { r.t = e.target.value; } });
+        return h('div', { class: 'toc-row' + (r.p ? '' : ' nop') }, img, pg, tt,
+          h('button', { class: 'icon-btn', title: 'Entfernen', onclick: () => { rows.splice(i, 1); draw(); } }, '✕'));
+      }));
+      info.textContent = `${rows.length} Einträge · Heft hat ${data.pages} Seiten` + (rows.some((r) => !r.p) ? ' · rot = Seite fehlt' : '');
+    };
+    draw();
+    const paste = h('textarea', { rows: 6, placeholder: 'Inhaltsverzeichnis hier einfügen, z. B. aus einem Webshop:\n\nAlmrauschwalzer ........ 4\nBergkameraden 12\n7. Rittner Walzer' });
+    const off = h('input', { type: 'number', placeholder: 'auto', class: 'toc-off', title: 'PDF-Seite minus gedruckte Seite' });
+    const parseBtn = h('button', {
+      class: 'btn', onclick: async () => {
+        if (!paste.value.trim()) return toast('Erst ein Inhaltsverzeichnis einfügen');
+        try {
+          const r = await api('toc_parse', {}, { h: data.sha1, text: paste.value, offset: off.value === '' ? null : off.value });
+          rows = r.entries.map((e) => ({ t: e.t, p: e.p }));
+          off.value = r.offset;
+          draw();
+          toast(`${rows.length} Titel übernommen` + (r.matched ? ` · Versatz ${r.offset >= 0 ? '+' : ''}${r.offset} (an ${r.matched} Titeln im Heft geprüft)` : ''), 5000);
+        } catch (e) { toast(e.message); }
+      },
+    }, 'Übernehmen');
+    const heads = Object.entries(data.heads || {}).filter(([, v]) => v);
+    return [
+      h('h3', {}, 'Inhalt: ' + data.title),
+      h('p', { class: 'hint' }, 'Jede Zeile = ein Stück mit seiner Startseite in der PDF. Das Bild zeigt diese Seite zur Kontrolle.'),
+      info, box,
+      h('div', { style: 'display:flex;gap:6px;margin:6px 0 14px' },
+        h('button', { class: 'btn sm', onclick: () => { rows.push({ t: '', p: null }); draw(); box.lastChild?.querySelector('.toc-p')?.focus(); } }, '+ Eintrag'),
+        heads.length ? h('button', { class: 'btn sm', title: 'Titel, die auf den Seiten erkannt wurden', onclick: () => { rows = heads.map(([pg, t]) => ({ t, p: +pg })); draw(); } }, 'Erkannte Titel laden') : null),
+      h('details', { class: 'card' }, h('summary', {}, '📋 Inhaltsverzeichnis einfügen (z. B. aus dem Internet)'),
+        h('p', { class: 'hint' }, 'Gedruckte Seitenzahlen werden automatisch auf PDF-Seiten umgerechnet. Zeilen ohne Seitenzahl werden im Heft gesucht.'),
+        paste,
+        h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
+          h('label', { class: 'hint' }, 'Versatz:'), off, parseBtn)),
+      h('div', { class: 'btns' },
+        data.user ? h('button', { class: 'btn', style: 'margin-right:auto', onclick: () => done('reset') }, 'Automatik wiederherstellen') : null,
+        h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: () => done('save') }, 'Speichern')),
+    ];
+  }, 'wide');
+  if (!res) return;
+  const entries = rows.filter((r) => r.t.trim() && r.p);
+  await api('toc_save', {}, res === 'reset' ? { h: data.sha1, reset: true } : { h: data.sha1, entries });
+  toast(res === 'reset' ? 'Automatische Erkennung wiederhergestellt' : `${entries.length} Stücke gespeichert`);
+  openDetail(heft);
+  if (S.q) refresh();
+}
+
+async function editDialog(f, { quiet = false } = {}) {
+  const r = await dialog((done) => {
+    const t = h('input', { type: 'text', value: f.title });
+    const dl = h('select', {}, h('option', { value: '' }, '– automatisch –'), h('option', { value: '-' }, '(keine)'),
+      ...Object.keys(S.info.dances).concat(['Walzer', 'Polka', 'Boarischer', 'Landler', 'Marsch', 'Plattler', 'Schottisch', 'Mazurka', 'Zwiefacher', 'Jodler'])
+        .filter((v, i, a) => a.indexOf(v) === i).map((x) => h('option', { value: x, selected: x === f.dance }, x)));
+    const tg = h('input', { type: 'text', value: (f.tags || []).join(', '), placeholder: 'z. B. Lied, Weihnachten, Hochzeit' });
+    const ct = h('select', {}, ...S.info.sources.filter((s) => !s.alias).map((s) => h('option', { value: s.key, selected: s.key === (f.cat || f.src) }, s.label + (s.key === f.src ? ' (Ordner)' : ''))));
+    const ins = h('select', {}, h('option', { value: '' }, '– automatisch –'), h('option', { value: '-', selected: f.instrument === '' }, 'alle / Melodie'),
+      ...S.info.instruments.map((x) => h('option', { value: x, selected: x === f.instrument }, x)));
+    return [h('h3', {}, 'Angaben korrigieren'),
+      h('label', {}, 'Titel'), t, h('label', {}, 'Kategorie'), ct, h('label', {}, 'Instrument (Stimme)'), ins, h('label', {}, 'Tanzart'), dl, h('label', {}, 'Merkmale (mit Komma trennen)'), tg,
+      f.toc ? h('p', { style: 'font-size:12px;color:var(--muted)' }, 'Die Kategorie gilt auch für alle Stücke in diesem Heft.') : null,
+      h('p', { style: 'font-size:12px;color:var(--muted)' }, f.upload ? 'Ändert die Angaben der hochgeladenen Datei.' : 'Ändert nur die Anzeige in der App, nicht die Originaldatei am PC.'),
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: () => done({ title: t.value.trim(), cat: ct.value === f.src ? '' : ct.value, instrument: ins.value, dance: dl.value, tags: tg.value.split(',').map((x) => x.trim()).filter(Boolean).join('|') || '-' }) }, 'Speichern'))];
+  });
+  if (!r) return null;
+  await api('override', {}, { uid: f.uid, ...r });
+  toast('Gespeichert');
+  await loadInfo();
+  refresh();
+  if (!quiet) openDetail(f);   // aus der Notenansicht: dort bleiben
+  return r;
+}
+
+// --------------------------------------------------------------- Teilen
+async function shareDialog(file, list = null) {
+  const canFile = file && navigator.canShare;
+  const act = await dialog((done) => [
+    h('h3', {}, list ? `Mappe „${list.name}“ für Mitspieler freigeben` : `„${file.title}“ senden`),
+    h('div', { class: 'pick' },
+      canFile ? h('button', { class: 'btn primary', onclick: () => done('file') }, '📎 Datei direkt senden (WhatsApp, Mail …)') : null,
+      h('button', { class: 'btn', onclick: () => done(1) }, '🔗 Link erstellen – 1 Tag gültig (z. B. eine Probe)'),
+      h('button', { class: 'btn', onclick: () => done(2) }, '🔗 Link erstellen – 2 Tage gültig'),
+      h('button', { class: 'btn', onclick: () => done(7) }, '🔗 Link erstellen – 7 Tage gültig'),
+      h('button', { class: 'btn', onclick: () => done(30) }, '🔗 Link erstellen – 30 Tage gültig'),
+      h('button', { class: 'btn', onclick: () => done(0) }, '🔗 Link erstellen – unbegrenzt')),
+    h('p', { style: 'font-size:12px;color:var(--muted)' }, list
+      ? 'Mitspieler öffnen den Link (z. B. per WhatsApp), wählen einmal ihr Instrument und sehen die Mappe mit ihrer Stimme – ohne Konto. Bitte nur für die eigene Gruppe (Urheberrecht).'
+      : 'Wer den Link hat, kann diese Datei ohne Anmeldung ansehen und laden.'),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen')),
+  ]);
+  if (act === null) return;
+  if (act === 'file') {
+    try {
+      const blob = await (await fetch(file.url)).blob();
+      const fl = new File([blob], file.name, { type: blob.type });
+      if (navigator.canShare({ files: [fl] })) await navigator.share({ files: [fl], title: file.title });
+      else location.href = file.url + '&dl=1';
+    } catch (e) { if (e.name !== 'AbortError') toast('Senden nicht möglich: ' + e.message); }
+    return;
+  }
+  const r = await api('share_create', {}, list ? { kind: 'list', ref: String(list.id), days: act } : { kind: 'file', ref: file.key || file.sha1, days: act });
+  const url = new URL(r.url, location.href).href;
+  const title = list ? list.name : file.title;
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+    try { await navigator.share({ title, url }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  await dialog((done) => {
+    const inp = h('input', { type: 'text', value: url, readonly: true, onclick: (e) => e.target.select() });
+    return [h('h3', {}, 'Link zum Teilen'), inp, h('div', { class: 'btns' },
+      h('button', { class: 'btn', onclick: () => done() }, 'Schließen'),
+      h('button', { class: 'btn primary', onclick: async () => { await navigator.clipboard.writeText(url).catch(() => inp.select()); toast('Link kopiert'); done(); } }, 'Kopieren'))];
+  });
+}
+
+async function showShares() {
+  $('viewTitle').textContent = 'Freigaben';
+  $('filters').replaceChildren();
+  $('viewActions').replaceChildren();
+  let list;
+  try { list = await api('shares'); } catch (e) { return showError(e); }
+  $('count').textContent = `${list.length} Links`;
+  if (!list.length) return $('results').replaceChildren(h('div', { class: 'empty' }, 'Noch keine Freigabe-Links. Über „Senden / Teilen“ bei einem Stück oder „Für Mitspieler freigeben“ bei einer Mappe erstellen.'));
+  $('results').replaceChildren(...list.map((s) => {
+    const url = new URL('share.html?t=' + s.token, location.href).href;
+    const expired = s.expires && new Date(s.expires.replace(' ', 'T') + 'Z') < new Date();
+    return h('div', { class: 'row', style: 'cursor:default' },
+      h('div', { class: 'thumb' }, s.kind === 'list' ? '☰' : '♫'),
+      h('div', { class: 'r-main' },
+        h('div', { class: 'r-title' }, s.title),
+        h('div', { class: 'r-sub' }, h('span', { class: 'badge' }, s.kind === 'list' ? 'Mappe' : 'Datei'),
+          h('span', {}, expired ? 'abgelaufen' : s.expires ? 'gültig bis ' + s.expires.slice(0, 10) : 'unbegrenzt'),
+          h('span', {}, `${s.hits}× geöffnet`))),
+      h('button', { class: 'btn sm', onclick: async () => { await navigator.clipboard.writeText(url); toast('Link kopiert'); } }, 'Kopieren'),
+      h('button', { class: 'btn sm danger', onclick: async () => { await api('share_delete', {}, { token: s.token }); showShares(); } }, 'Löschen'));
+  }));
+}
+
+// --------------------------------------------------------------- Hochladen
+// Instrumente, die schon aus der Kategorie folgen (dann kein eigenes Abzeichen in der Zeile)
+const CAT_INST_IMPLIED = { gs: ['Steirische'], gitarre: ['Gitarre'], texte: ['Gesang'], videos: ['Steirische'] };
+
+async function startUpload(files = [], opts = {}) {
+  if (!S.info?.can_upload) return toast('Du hast keine Berechtigung zum Hochladen – bitte den Verwalter fragen.');
+  const r = await uploadDialog(files, opts);
+  if (!r) return;
+  S.folders = null;
+  await loadInfo();
+  if (opts.after) return opts.after(r);
+  if (r.listId) setView({ type: 'list', id: String(r.listId) });
+  else if (r.folder) setView({ type: 'folder', id: r.folder });
+  else if (S.view.type === 'uploads') refresh();
+  else setView({ type: 'uploads' });
+  if (r.items?.length === 1) openDetail(r.items[0]);
+}
+
+/** Stücke online ausblenden bzw. wieder zeigen (Originale am PC bleiben) */
+async function hideItems(uids, on) {
+  try {
+    const r = await api('hide', {}, { uids, on });
+    toast(on ? `${r.n} ausgeblendet – unter „Weiteres › Ausgeblendet“ wieder holbar` : `${r.n} wieder sichtbar`, 4000);
+    S.picking = false;
+    S.picked.clear();
+    closeDetail();
+    await loadInfo();
+    if (S.view.type === 'hidden' && !S.info.hidden_n) setView({ type: 'all' });
+    else S.view.type === 'list' ? showList() : refresh();
+  } catch (e) { toast(e.message); }
+}
+
+/** Komponist, Quelle, Rechte für viele Stücke auf einmal setzen (leer/„unverändert“ = nicht ändern) */
+async function bulkInfoDialog(uids) {
+  const I = S.info;
+  const r = await dialog((done) => {
+    const au = h('input', { type: 'text', placeholder: 'leer = nicht ändern', list: 'bk-author' });
+    const so = h('input', { type: 'text', placeholder: 'leer = nicht ändern', list: 'bk-source' });
+    const ri = h('select', {}, ...[['*', '– nicht ändern –'], ['frei', '✓ frei von Rechten Dritter'], ['geschuetzt', '© geschützt'], ['', '? ungeklärt']]
+      .map(([v, l]) => h('option', { value: v }, l)));
+    const clr = h('input', { type: 'checkbox' });
+    return [h('h3', {}, `Angaben für ${uids.length} Stück${uids.length > 1 ? 'e' : ''}`),
+      h('label', {}, 'Komponist / Autor'), au, h('datalist', { id: 'bk-author' }, ...Object.keys(I.authors || {}).map((x) => h('option', { value: x }))),
+      h('label', {}, 'Quelle (z. B. Lehrer, Verlag)'), so, h('datalist', { id: 'bk-source' }, ...Object.keys(I.psources || {}).map((x) => h('option', { value: x }))),
+      h('label', {}, 'Rechte Dritter'), ri,
+      h('label', { class: 'up-opt' }, clr, ' leere Felder bei allen löschen (statt unverändert lassen)'),
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: () => {
+          const v = {};
+          if (au.value.trim() || clr.checked) v.author = au.value.trim();
+          if (so.value.trim() || clr.checked) v.source = so.value.trim();
+          if (ri.value !== '*') v.rights = ri.value;
+          done(v);
+        } }, 'Für alle speichern'))];
+  });
+  if (!r || !Object.keys(r).length) return;
+  try {
+    const res = await api('pinfo_bulk', {}, { uids, ...r });
+    toast(`${res.n} Stücke geändert`);
+    S.picking = false;
+    S.picked.clear();
+    await loadInfo();
+    S.view.type === 'list' ? showList() : refresh();
+  } catch (e) { toast(e.message); }
+}
+
+async function deleteUpload(f) {
+  const ok = await dialog((done) => [h('h3', {}, `„${f.title}“ löschen?`),
+    h('p', {}, 'Die hochgeladene Datei wird vom Server gelöscht und aus allen Mappen entfernt.'),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
+      h('button', { class: 'btn primary danger', onclick: () => done(true) }, 'Löschen'))]);
+  if (!ok) return;
+  await api('upload_delete', {}, { uid: f.uid });
+  toast('Gelöscht');
+  hideDetail();
+  await loadInfo();
+  refresh();
+}
+
+// --------------------------------------------------------------- Benutzer verwalten
+function suggestPassword() {
+  const w = ['Ziach', 'Walzer', 'Polka', 'Landler', 'Boarischer', 'Harmonika', 'Bassl', 'Griff', 'Steirer', 'Musikant', 'Zither',
+    'Jodler', 'Almrausch', 'Wirtshaus', 'Tanzl', 'Geign', 'Klarinett', 'Dreier', 'Marsch', 'Schottisch'];
+  const r = new Uint32Array(3);
+  crypto.getRandomValues(r);
+  return `${w[r[0] % w.length]}-${w[r[1] % w.length]}-${100 + (r[2] % 900)}`;
+}
+
+async function usersDialog() {
+  let users;
+  try { users = await api('users'); } catch (e) { return toast(e.message); }
+  const rights = (u) => [u.owner ? 'Besitzer' : null, u.admin && !u.owner ? 'verwaltet Benutzer' : null,
+    u.see_all && !u.owner ? 'sieht alle Mappen' : null, u.upload && !u.owner ? 'darf hochladen' : null].filter(Boolean).join(' · ') || 'normaler Zugang';
+  const act = await dialog((done) => [
+    h('h3', {}, '👥 Benutzer'),
+    h('p', { class: 'hint' }, 'Alle Benutzer sehen und bearbeiten dieselbe Notensammlung. Favoriten, Bewertungen, Zuletzt geöffnet, Mappen und Freigaben hat jeder für sich.'),
+    h('div', { class: 'pick' }, ...users.map((u) => h('button', { class: 'btn', disabled: u.owner, onclick: () => done(u) },
+      (u.me ? '🙂 ' : '👤 ') + u.name, h('small', { style: 'margin-left:auto;opacity:.65' }, rights(u))))),
+    h('div', { class: 'btns' },
+      h('button', { class: 'btn', onclick: () => done(null) }, 'Schließen'),
+      h('button', { class: 'btn primary', onclick: () => done('new') }, '+ Neuer Benutzer')),
+  ]);
+  if (!act) return;
+  await userEditDialog(act === 'new' ? null : act);
+  usersDialog();
+}
+
+async function userEditDialog(u) {
+  const pw = u ? '' : suggestPassword();
+  const r = await dialog((done) => {
+    const name = h('input', { type: 'text', value: u?.name || '', placeholder: 'z. B. Anna.Huber', disabled: !!u, autocomplete: 'off' });
+    const pass = h('input', { type: 'text', value: pw, placeholder: u ? 'leer lassen = Passwort bleibt' : '', autocomplete: 'off' });
+    const admin = h('input', { type: 'checkbox', checked: !!u?.admin });
+    const all = h('input', { type: 'checkbox', checked: !!u?.see_all });
+    const upl = h('input', { type: 'checkbox', checked: !!u?.upload });
+    return [
+      h('h3', {}, u ? `Benutzer „${u.name}“` : 'Neuer Benutzer'),
+      h('label', {}, 'Benutzername (zum Anmelden)'), name,
+      h('label', {}, u ? 'Neues Passwort (optional)' : 'Passwort (Vorschlag – kannst du ändern)'),
+      h('div', { class: 'up-nfrow' }, pass, h('button', { class: 'btn sm', onclick: () => { pass.value = suggestPassword(); } }, '🎲 neu')),
+      h('label', { class: 'up-opt' }, admin, ' darf Benutzer anlegen und Rechte vergeben'),
+      h('label', { class: 'up-opt' }, all, ' darf die Mappen der anderen sehen (nur ansehen)'),
+      h('label', { class: 'up-opt' }, upl, ' darf Noten hochladen (und hochgeladene löschen)'),
+      h('p', { class: 'hint' }, 'Benutzername und Passwort gibst du der Person selbst weiter (persönlich oder per Nachricht).'),
+      h('div', { class: 'btns' },
+        u && u.source === 'app' && !u.me ? h('button', { class: 'btn danger', style: 'margin-right:auto', onclick: () => done({ remove: true }) }, '🗑 Löschen') : null,
+        h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: () => done({ name: name.value.trim(), password: pass.value.trim(), admin: admin.checked, see_all: all.checked, upload: upl.checked }) }, 'Speichern')),
+    ].filter(Boolean);
+  });
+  if (!r) return;
+  try {
+    if (r.remove) {
+      await api('user_delete', {}, { name: u.name });
+      toast(`„${u.name}“ gelöscht`);
+      return;
+    }
+    await api('user_save', {}, r);
+    if (r.password) {
+      await dialog((done) => [h('h3', {}, '✓ Gespeichert'),
+        h('p', {}, 'Bitte weitergeben:'),
+        h('pre', { class: 'creds' }, `Adresse:  ${location.origin}${location.pathname}\nBenutzer: ${r.name}\nPasswort: ${r.password}`),
+        h('div', { class: 'btns' },
+          navigator.clipboard ? h('button', { class: 'btn', onclick: () => navigator.clipboard.writeText(`${location.origin}${location.pathname}\nBenutzer: ${r.name}\nPasswort: ${r.password}`).then(() => toast('Kopiert')) }, '📋 Kopieren') : null,
+          h('button', { class: 'btn primary', onclick: () => done(true) }, 'OK'))].filter(Boolean));
+    } else toast('Gespeichert');
+  } catch (e) { toast(e.message); }
+}
+
+/** Eintrag ohne Noten anlegen (it = null) oder bearbeiten/entfernen */
+async function textItemDialog(it, L = S.listData?.list) {
+  const r = await dialog((done) => {
+    const t = h('input', { type: 'text', value: it?.title || '', placeholder: 'Titel, z. B. Kufsteinlied' });
+    const n = h('textarea', { rows: 3, placeholder: 'Hinweis, z. B. „auswendig, in G-Dur, 2× Refrain“' }, it?.note || '');
+    const save = () => t.value.trim() ? done({ title: t.value.trim(), note: n.value.trim() }) : t.focus();
+    t.onkeydown = (e) => { if (e.key === 'Enter') save(); };
+    return [h('h3', {}, it ? 'Eintrag ohne Noten' : 'Stück ohne Noten eintragen'),
+      h('p', { class: 'hint' }, 'Für Stücke, zu denen es keine Noten gibt – erscheint in der Mappe und beim Durchblättern als Hinweis.'),
+      h('label', {}, 'Titel'), t, h('label', {}, 'Hinweis (optional)'), n,
+      h('div', { class: 'btns' },
+        it ? h('button', { class: 'btn danger', style: 'margin-right:auto', onclick: () => done({ remove: true }) }, '🗑 Entfernen') : null,
+        h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: save }, it ? 'Speichern' : 'Eintragen'))];
+  });
+  if (!r) return;
+  if (r.remove) await api('list_remove', {}, { item: it.item });
+  else if (it) await api('item_update', {}, { item: it.item, title: r.title, note: r.note });
+  else await api('list_text_add', {}, { id: L.id, title: r.title, note: r.note });
+  if (it && !r.remove) { it.title = r.title; it.note = r.note; }
+  await loadInfo();
+  if (S.view.type === 'list') showList();
+  return r.remove ? null : r;
+}
+
+/** mehrere hochgeladene Dateien löschen (Originale aus der Sammlung lassen sich nicht löschen) */
+async function deleteUploads(uids) {
+  const other = S.picked.size - uids.length;
+  const ok = await dialog((done) => [h('h3', {}, `${uids.length} hochgeladene ${uids.length === 1 ? 'Datei' : 'Dateien'} löschen?`),
+    h('p', {}, 'Die Dateien werden vom Server gelöscht und aus allen Mappen entfernt. Das lässt sich nicht rückgängig machen.'),
+    other ? h('p', { class: 'hint' }, `${other} weitere ausgewählte ${other === 1 ? 'Datei stammt' : 'Dateien stammen'} aus deiner Sammlung am PC und ${other === 1 ? 'bleibt' : 'bleiben'} erhalten.`) : null,
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
+      h('button', { class: 'btn primary danger', onclick: () => done(true) }, 'Löschen'))].filter(Boolean));
+  if (!ok) return;
+  let n = 0;
+  for (const uid of uids) {
+    try { await api('upload_delete', {}, { uid }); n++; S.picked.delete(uid); } catch (e) { toast(e.message); }
+  }
+  toast(`${n} gelöscht`);
+  S.folders = null;
+  await loadInfo();
+  refresh();
+}
+
+// --------------------------------------------------------------- Hefte: Stück auf der sichtbaren Seite
+const headsCache = new Map();
+function pageHeads(sha) {
+  if (!headsCache.has(sha)) headsCache.set(sha, api('toc_get', { h: sha }).then((r) => r.heads || {}).catch(() => ({})));
+  return headsCache.get(sha);
+}
+const partsCache = new Map();
+const parentUid = (it) => String(it.parent || it.uid).split('#')[0];
+function heftPartsOf(it) {
+  const k = parentUid(it);
+  if (!partsCache.has(k)) partsCache.set(k, api('parts', { uid: k }).catch(() => []));
+  return partsCache.get(k);
+}
+const isHeft = (it) => it && it.kind === 'pdf' && (!!it.from || (it.pages || 1) > 3);
+
+/** je sichtbarer Seite das Stück (Teil des Hefts); ohne Heft: das Stück selbst */
+async function targetsFor(it, pages) {
+  if (!isHeft(it)) return [{ page: pages[0], part: it }];
+  const parts = await heftPartsOf(it);
+  // mehrseitige Datei ohne Inhaltsverzeichnis: als Ganzes behandeln (Stücke können eingetragen werden)
+  if (!parts.length && !it.from) return [{ page: pages[0], part: it, whole: true }];
+  const out = [];
+  for (const p of pages) {
+    const part = parts.find((x) => x.from <= p && p <= (x.to || x.from)) || null;
+    if (part && out.some((o) => o.part?.uid === part.uid)) continue;
+    out.push({ page: p, part });
+  }
+  return out;
+}
+
+async function fillRateBar(bar, it, pages) {
+  // Eintrag ohne Noten: nur bearbeiten
+  if (it.kind === 'text') {
+    bar.replaceChildren(h('div', { class: 'rb-row' }, h('span', { class: 'rb-t' }, it.title),
+      h('button', { class: 'rb-add', onclick: async () => { const r = await textItemDialog(it); if (r) { $('vwTitle').textContent = it.title; fillRateBar(bar, it, pages); } } }, '✎ bearbeiten')),
+      h('button', { class: 'rs-close', onclick: () => { bar.hidden = true; } }, '✕'));
+    return;
+  }
+  const tg = await targetsFor(it, pages);
+  // je sichtbarem Stück eine Maske: Titel, Bewertung, Kategorie, Instrument, Tanzart, Merkmale
+  const rows = tg.map(({ page, part, whole }) => {
+    if (!part) {
+      return h('div', { class: 'rb-card' }, h('div', { class: 'rb-t' }, `Seite ${page}: noch kein Stück eingetragen`),
+        h('button', { class: 'rb-add', onclick: async () => { await createPartDialog(it, page); fillRateBar(bar, it, pagesNow()); } }, '+ Stück eintragen'));
+    }
+    const onTitle = (v) => {
+      part.title = v;
+      if (part.uid === it.uid) { it.title = v; $('vwTitle').textContent = v; }
+      partsCache.delete(parentUid(it));
+      saveInline(part, part.uid === it.uid ? it : null);
+    };
+    const title = h('input', { class: 'rb-title', type: 'text', value: part.title, title: 'Titel ändern',
+      onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') { e.target.value = part.title; e.target.blur(); } },
+      onchange: (e) => { const v = e.target.value.trim(); if (v && v !== part.title) onTitle(v); else e.target.value = part.title; } });
+    return h('div', { class: 'rb-card' },
+      isHeft(it) && !whole ? h('div', { class: 'rb-page' }, `Seite ${part.from || page}${part.to > part.from ? '–' + part.to : ''}`) : null,
+      title,
+      h('div', { class: 'rb-rate' }, h('span', {}, 'Bewertung'), ratingNode(part.rating || 0, async (r) => {
+        await rateItem(part, r, part.uid === it.uid ? it : null);
+        if (part.uid === it.uid) it.rating = r;
+      })),
+      h('dl', { class: 'kv kv-edit rb-kv' }, ...inlineFields(part, part.uid === it.uid ? it : null)));
+  });
+  if (tg.length === 1 && tg[0].whole) rows.push(h('div', { class: 'rb-card' }, h('div', { class: 'rb-t' }, 'Mehrere Stücke in dieser Datei?'),
+    h('button', { class: 'rb-add', onclick: async () => { await createPartDialog(it, pages[0]); fillRateBar(bar, it, pagesNow()); } }, `+ Stück ab Seite ${pages[0]} eintragen`)));
+  bar.replaceChildren(h('div', { class: 'rb-head' }, h('b', {}, 'Bewerten & Angaben'), h('button', { class: 'rs-close', onclick: () => { bar.hidden = true; } }, '✕')),
+    h('div', { class: 'rb-cards' + (rows.length > 1 ? ' two' : '') }, ...rows));
+}
+
+/** ✎ in der Notenansicht: im Heft das Stück der sichtbaren Seite bearbeiten (bzw. erst eintragen) */
+async function editInViewer(it, pages) {
+  const tg = await targetsFor(it, pages);
+  let t = tg[0];
+  if (tg.length > 1) {
+    const pick = await dialog((done) => [h('h3', {}, 'Welches Stück bearbeiten?'),
+      h('div', { class: 'pick' }, ...tg.map((x) => h('button', { class: 'btn', onclick: () => done(x) },
+        `Seite ${x.page}: ` + (x.part ? x.part.title : '(noch kein Stück eingetragen)')))),
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'))]);
+    if (!pick) return null;
+    t = pick;
+  }
+  if (!t.part) { await createPartDialog(it, t.page); return { part: true }; }
+  if (t.whole) {
+    const how = await dialog((done) => [h('h3', {}, 'Was bearbeiten?'),
+      h('div', { class: 'pick' },
+        h('button', { class: 'btn', onclick: () => done('file') }, '✎ Angaben der ganzen Datei'),
+        h('button', { class: 'btn', onclick: () => done('part') }, `+ Einzelnes Stück ab Seite ${t.page} eintragen (Heft)`)),
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'))]);
+    if (!how) return null;
+    if (how === 'part') { await createPartDialog(it, t.page); return { part: true }; }
+  }
+  const r = await editDialog(t.part, { quiet: true });
+  partsCache.delete(parentUid(it));
+  return r && (t.part.uid === it.uid ? r : { ...r, part: true });
+}
+
+/** neues Stück im Heft ab Seite `page` eintragen (eigenes Inhaltsverzeichnis wird ergänzt) */
+async function createPartDialog(it, page) {
+  const sha = it.sha1;
+  let toc;
+  try { toc = await api('toc_get', { h: sha }); } catch (e) { return toast(e.message); }
+  const r = await dialog((done) => {
+    const t = h('input', { type: 'text', value: (toc.heads?.[page] || '').slice(0, 80), placeholder: 'Titel des Stücks auf dieser Seite' });
+    const p = h('input', { type: 'number', min: 1, max: toc.pages, value: page, style: 'width:90px' });
+    const e = h('input', { type: 'number', min: 1, max: toc.pages, placeholder: 'optional', style: 'width:90px' });
+    const dl = h('select', {}, h('option', { value: '' }, '– automatisch –'),
+      ...['Walzer', 'Polka', 'Boarischer', 'Landler', 'Marsch', 'Plattler', 'Schottisch', 'Mazurka', 'Zwiefacher', 'Jodler', ...Object.keys(S.info.dances)]
+        .filter((v, i, a) => a.indexOf(v) === i).map((x) => h('option', { value: x }, x)));
+    return [h('h3', {}, `Stück im Heft „${toc.title}“ eintragen`),
+      h('p', { class: 'hint' }, 'Danach kannst du es einzeln bewerten, korrigieren und in Mappen legen.'),
+      h('label', {}, 'Titel'), t,
+      h('div', { style: 'display:flex;gap:12px;flex-wrap:wrap' },
+        h('div', {}, h('label', {}, 'ab Seite'), p), h('div', {}, h('label', {}, 'bis Seite'), e), h('div', { style: 'flex:1;min-width:140px' }, h('label', {}, 'Tanzart'), dl)),
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: () => t.value.trim() ? done({ t: t.value.trim(), p: +p.value, e: +e.value || 0, dance: dl.value }) : t.focus() }, 'Eintragen'))];
+  });
+  if (!r) return;
+  const entries = (toc.entries || []).map((x) => ({ t: x.t, p: x.p, ...(x.e ? { e: x.e } : {}) }));
+  entries.push({ t: r.t, p: r.p, ...(r.e > r.p ? { e: r.e } : {}) });
+  try {
+    await api('toc_save', {}, { h: sha, entries });
+    partsCache.delete(parentUid(it));
+    if (r.dance) {
+      const parts = await heftPartsOf(it);
+      const np = parts.find((x) => x.from === r.p && x.title === r.t);
+      if (np) await api('override', {}, { uid: np.uid, title: r.t, dance: r.dance, tags: '' });
+      partsCache.delete(parentUid(it));
+    }
+    toast(`„${r.t}“ eingetragen`);
+  } catch (e) { toast(e.message); }
+}
+
+// --------------------------------------------------------------- Bewerten (1–5 Sterne)
+/** Sterne zum Antippen; nochmal auf die gleiche Zahl = Bewertung löschen */
+function ratingNode(value, onSet) {
+  const box = h('span', { class: 'rating', role: 'group', title: 'Bewerten: 1 = schwach … 5 = beste Fassung' });
+  const draw = (v) => box.replaceChildren(...[1, 2, 3, 4, 5].map((n) => h('button', {
+    class: 'rs' + (n <= v ? ' on' : ''), 'aria-label': n + ' Sterne',
+    onclick: async (e) => { e.stopPropagation(); const nv = n === v ? 0 : n; draw(nv); value = nv; await onSet(nv); },
+  }, n <= v ? '★' : '☆')));
+  draw(value);
+  return box;
+}
+
+async function rateItem(f, r, also) {
+  try {
+    await api('rate', {}, { uid: f.uid, h: f.key || f.sha1, r });
+    f.rating = r;
+    if (also) also.rating = r;
+    for (const x of S.items || []) if ((x.key || x.sha1) === (f.key || f.sha1)) x.rating = r;
+    toast(r ? `Bewertet: ${'★'.repeat(r)}` : 'Bewertung gelöscht', 1200);
+    if (!$('detail').hidden && S.detailItem) setTimeout(() => S.detailItem && !$('detail').hidden && openDetail(S.detailItem), 50);
+    if (!$('viewer').hidden) return;
+    S.view.type === 'list' ? renderList() : renderRows();
+  } catch (e) { toast(e.message); }
+}
+
+// --------------------------------------------------------------- Stimmen eines Stücks
+function voicesCard(f) {
+  // Fassungen derselben Art (z. B. Griffschrift) zuerst; andere Arten (Noten, Text …) erst auf Klick
+  const all = f.versions || [];
+  const myCat = f.cat || f.src;
+  // welche Arten zeigen? wie der Filter oben (Griffschrift, Liedtext, Noten …); ohne Filter: die Art dieses Stücks
+  const cats = S.f.src.size ? new Set(S.f.src) : S.view.type === 'src' ? new Set([S.view.id]) : new Set([myCat]);
+  const same = all.filter((v) => cats.has(v.cat || v.src));
+  const other = all.filter((v) => !cats.has(v.cat || v.src));
+  const showOther = S.showOtherVoices === f.uid;
+  const vs = showOther ? [...same, ...other] : same;
+  const byInst = {};
+  for (const v of vs) (byInst[v.instrument || ''] ||= []).push(v);
+  const has = [...new Set([f.instrument, ...vs.map((v) => v.instrument)])].filter(Boolean);
+  return h('div', { class: 'card' },
+    h('h3', {}, all.length ? `Stimmen & Fassungen (${vs.length + 1}${vs.length < all.length ? ` von ${all.length + 1}` : ''})` : 'Stimmen & Fassungen'),
+    // alle (angezeigten) Fassungen in der Notenansicht durchblättern, vergleichen und bewerten
+    f.url || vs.length ? h('button', { class: 'btn sm primary', style: 'margin:0 6px 6px 0', title: 'Mit ⏭ / ⏮ zwischen den Fassungen wechseln, mit ✎ ☆ bewerten', onclick: () => {
+      const q = [f, ...vs].filter((x) => x.url).map((x) => ({ ...x, cmp: true }));   // cmp: Dateiname in der Infozeile zeigen
+      openViewer(q, 0);
+    } }, vs.length ? `📄 Fassungen vergleichen (${vs.length + 1})` : '📄 Ansehen & bewerten') : null,
+    other.length ? h('button', { class: 'chip' + (showOther ? ' on' : ''), style: 'margin-bottom:6px', onclick: () => {
+      S.showOtherVoices = showOther ? null : f.uid;
+      openDetail(f);
+    } }, showOther ? '✓ alle Arten anzeigen' : `auch als ${[...new Set(other.map((v) => v.label))].join(', ')} (${other.length}) anzeigen`) : null,
+    h('div', { class: 'hint' }, 'Dieses Stück gibt es für: ', h('b', {}, has.join(', ') || f.label),
+      vs.length ? '' : ' – noch keine weiteren Stimmen.'),
+    vs.length ? h('ul', { class: 'linklist voices' },
+      // dieses Stück selbst – mit seiner Bewertung, damit alle Fassungen vergleichbar untereinander stehen
+      h('li', { class: 'v-self' },
+        h('span', { class: 'badge k-' + (f.cat || f.src) }, f.instrument || f.label),
+        h('span', { class: 'linkish', title: f.folder }, f.title + (f.heft ? ` (in ${f.heft}, S. ${f.from})` : '') + ' (dieses)'),
+        h('span', { class: 'v-acts' }, ratingNode(f.rating || 0, (r) => rateItem(f, r, S.detailItem)))),
+      ...vs.map((v) => h('li', {},
+      h('span', { class: 'badge k-' + (v.cat || v.src) }, v.instrument || v.label),
+      h('button', { class: 'linkish', onclick: () => openDetail(v), title: v.folder }, v.title + (v.heft ? ` (in ${v.heft}, S. ${v.from})` : '') + (v.variant ? ` · ${v.variant}` : '')),
+      h('span', { class: 'v-acts' },
+        ratingNode(v.rating || 0, (r) => rateItem(v, r)),
+        v.url ? h('button', { class: 'btn sm', title: 'Öffnen', onclick: () => openViewer([v], 0) }, '▶') : null,
+        h('button', { class: 'btn sm', title: 'Gehört nicht zu diesem Stück – trennen', onclick: async () => {
+          await api('piece_unlink', {}, { uid: v.uid });
+          toast('Getrennt');
+          openDetail(f);
+        } }, '✂'))))) : null,
+    h('div', { style: 'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap' },
+      !S.info.can_upload ? null : h('button', { class: 'btn sm', title: 'Weitere Stimme (z. B. Gitarre, Geige) hochladen', onclick: () => startUpload([], {
+        pieceUid: f.uid, heading: `Stimme zu „${f.title}“ hochladen`, cat: 'noten', instrument: '',
+        after: () => openDetail(f),
+      }) }, '⬆ Stimme hochladen'),
+      h('button', { class: 'btn sm', title: 'Eine vorhandene Datei als Stimme dieses Stücks zuordnen', onclick: () => linkVoiceDialog(f) }, '🔗 Vorhandene zuordnen')));
+}
+
+/** Vorhandene Datei suchen und als Stimme zum Stück f legen */
+async function linkVoiceDialog(f) {
+  const pick = await dialog((done) => {
+    const res = h('div', { class: 'pick link-pick' });
+    const q = h('input', { type: 'search', value: f.title, placeholder: 'Titel suchen …' });
+    const run = debounce(async () => {
+      if (q.value.trim().length < 2) return res.replaceChildren();
+      try {
+        const r = await api('search', { q: q.value.trim(), limit: 40 });
+        res.replaceChildren(...r.items.filter((x) => x.piece !== f.piece).map((x) => h('button', { class: 'btn', onclick: () => done(x) },
+          h('span', { class: 'badge k-' + (x.cat || x.src) }, x.instrument || x.label), ' ', x.title,
+          h('small', { style: 'margin-left:auto;opacity:.6;overflow:hidden;text-overflow:ellipsis' }, x.heft ? `📖 ${x.heft}` : x.folder))));
+        if (!res.children.length) res.append(h('div', { class: 'hint' }, 'Nichts (Neues) gefunden.'));
+      } catch (e) { res.replaceChildren(h('div', { class: 'hint' }, e.message)); }
+    }, 250);
+    q.addEventListener('input', run);
+    setTimeout(run, 0);
+    return [h('h3', {}, `Stimme zu „${f.title}“ zuordnen`),
+      h('p', { class: 'hint' }, 'Z. B. die Gitarrengriffe oder den Text zu diesem Stück, wenn sie anders heißen und darum nicht automatisch verknüpft sind.'),
+      q, res, h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'))];
+  }, 'wide');
+  if (!pick) return;
+  await api('piece_link', {}, { uid: pick.uid, to: f.uid });
+  toast(`„${pick.title}“ zugeordnet`);
+  openDetail(f);
+}
+
+
+// --------------------------------------------------------------- Anmeldung
+let loginPromise = null;
+function loginDialog() {
+  if (loginPromise) return loginPromise;
+  loginPromise = (async () => {
+    for (;;) {
+      const cred = await dialog((done) => {
+        const u = h('input', { type: 'text', placeholder: 'Benutzer', autocomplete: 'username' });
+        const p = h('input', { type: 'password', placeholder: 'Passwort', autocomplete: 'current-password', onkeydown: (e) => e.key === 'Enter' && done([u.value, p.value]) });
+        return [h('h3', {}, 'Anmelden'), u, p, h('div', { class: 'btns' }, h('button', { class: 'btn primary', onclick: () => done([u.value, p.value]) }, 'Anmelden'))];
+      });
+      if (!cred) continue;
+      const r = await fetch('api.php?a=login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: cred[0], pass: cred[1] }) });
+      if (r.ok) break;
+      toast('Benutzer oder Passwort falsch');
+    }
+    loginPromise = null;
+  })();
+  return loginPromise;
+}
+
+boot().catch((e) => { console.error(e); showError(e); });
+
+
+// --------------------------------------------------------------- Struktur-Ansicht (Baum nach Ordnern)
+S.treeOpen = new Set(JSON.parse(localStorage.getItem('nm.treeOpen') || '[]'));
+S.treeCache = {};
+const saveTreeOpen = () => localStorage.setItem('nm.treeOpen', JSON.stringify([...S.treeOpen]));
+const kindIcon = (it) => it.nparts ? '📖' : it.kind === 'video' ? '▶' : it.kind === 'audio' ? '♪' : it.kind === 'image' ? '🖼' : '🎼';
+
+async function showTreeView() {
+  if (!S.folders) { try { S.folders = await api('folders'); } catch (e) { return showError(e); } }
+  $('viewTitle').textContent = 'Struktur';
+  $('count').textContent = 'Ordner, Dateien und Stücke in Heften';
+  $('filters').replaceChildren();
+  $('viewActions').replaceChildren(
+    h('button', { class: 'btn sm', onclick: () => { S.treeOpen.clear(); saveTreeOpen(); showTreeView(); } }, '⊟ Alles zuklappen'));
+  const order = S.info.sources.map((s) => s.key);
+  const roots = S.folders.filter((f) => f.depth === 0).sort((a, b) => order.indexOf(a.src) - order.indexOf(b.src));
+  $('results').replaceChildren(h('div', { class: 'tree-view' }, ...roots.map((f) => folderNode(f, 0))));
+}
+
+function twisty(open, onToggle, show = true) {
+  return h('button', { class: 'tw', 'aria-label': open ? 'zuklappen' : 'aufklappen', onclick: (e) => { e.stopPropagation(); onToggle(); } },
+    show ? (open ? '▾' : '▸') : '');
+}
+
+function folderNode(f, depth) {
+  const key = 'f:' + f.path;
+  const node = h('div', { class: 'tnode' });
+  const kids = h('div', { class: 'tkids' });
+  const label = depth === 0 ? (S.info.sources.find((s) => s.key === f.src)?.label || f.name) : f.name;
+  const toggle = () => {
+    S.treeOpen.has(key) ? S.treeOpen.delete(key) : S.treeOpen.add(key);
+    saveTreeOpen();
+    draw();
+  };
+  const draw = async () => {
+    const open = S.treeOpen.has(key);
+    node.replaceChildren(
+      h('div', { class: 'trow folder', style: `padding-left:${depth * 18 + 4}px`, onclick: toggle },
+        twisty(open, toggle), h('span', { class: 'ti' }, depth === 0 ? iconFor(f.src) : '📁'),
+        h('span', { class: 'tt' }, label), h('span', { class: 'tn' }, f.n)),
+      kids);
+    kids.hidden = !open;
+    if (!open) return;
+    if (!S.treeCache[key]) {
+      kids.replaceChildren(h('div', { class: 'trow muted', style: `padding-left:${depth * 18 + 40}px` }, 'Lädt …'));
+      try { S.treeCache[key] = await api('folder_files', { folder: f.path }); } catch (e) { kids.replaceChildren(h('div', { class: 'trow muted' }, e.message)); return; }
+    }
+    const subs = S.folders.filter((x) => x.parent === f.path);
+    kids.replaceChildren(...subs.map((x) => folderNode(x, depth + 1)), ...S.treeCache[key].map((it) => fileNode(it, depth + 1)));
+  };
+  draw();
+  return node;
+}
+
+function fileNode(it, depth) {
+  const key = 'h:' + it.uid;
+  const node = h('div', { class: 'tnode' });
+  const kids = h('div', { class: 'tkids' });
+  const toggle = () => {
+    if (!it.nparts) return;
+    S.treeOpen.has(key) ? S.treeOpen.delete(key) : S.treeOpen.add(key);
+    saveTreeOpen();
+    draw();
+  };
+  const draw = async () => {
+    const open = it.nparts && S.treeOpen.has(key);
+    node.replaceChildren(
+      h('div', { class: 'trow file' + (S.sel === it.uid ? ' sel' : ''), style: `padding-left:${depth * 18 + 4}px`, onclick: () => openDetail(it) },
+        twisty(open, toggle, !!it.nparts), h('span', { class: 'ti' }, kindIcon(it)),
+        h('span', { class: 'tt', title: it.linkedhere ? 'Liegt eigentlich in ' + it.folder : '' }, (it.linkedhere ? '↪ ' : '') + it.title),
+        it.dance ? h('span', { class: 'badge' }, it.dance) : null,
+        h('span', { class: 'tn' }, it.nparts ? `${it.nparts} Stücke` : it.pages > 1 ? `${it.pages} S.` : ''),
+        it.url ? h('button', { class: 'btn sm tplay', title: 'Öffnen', onclick: (e) => { e.stopPropagation(); openViewer([it], 0); } }, '▶') : null),
+      kids);
+    kids.hidden = !open;
+    if (!open) return;
+    if (!S.treeCache[key]) {
+      try { S.treeCache[key] = await api('parts', { uid: it.uid }); } catch (e) { kids.replaceChildren(h('div', { class: 'trow muted' }, e.message)); return; }
+    }
+    const parts = S.treeCache[key];
+    kids.replaceChildren(...parts.map((p, i) => h('div', { class: 'trow part', style: `padding-left:${(depth + 1) * 18 + 22}px`, onclick: () => openDetail(p) },
+      h('span', { class: 'pg' }, 'S. ' + p.from),
+      h('span', { class: 'tt' }, p.title),
+      p.dance ? h('span', { class: 'badge' }, p.dance) : null,
+      h('button', { class: 'btn sm tplay', title: 'Ab hier ansehen', onclick: (e) => { e.stopPropagation(); openViewer(parts, i); } }, '▶'))));
+  };
+  draw();
+  return node;
+}

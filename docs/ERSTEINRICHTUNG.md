@@ -1,0 +1,191 @@
+# Ersteinrichtung – Schritt für Schritt
+
+Diese Anleitung bringt deine Notensammlung vom PC auf deinen eigenen Webspace. Danach kannst du
+sie auf Handy, Tablet und Laptop nutzen und Mappen mit Mitspielern teilen.
+
+Zeitbedarf: etwa 30 Minuten Einrichtung. Dazu kommt das erste Einlesen und Hochladen, das je nach
+Größe der Sammlung einige Minuten bis mehrere Stunden läuft (unbeaufsichtigt).
+
+---
+
+## 0. Was du brauchst
+
+| | |
+|---|---|
+| **PC mit Windows 10/11** | Zum Einlesen der Sammlung. Mac/Linux geht auch, siehe [unten](#ohne-windows) |
+| **Python 3.10 oder neuer** | Kostenlos von [python.org](https://www.python.org/downloads/). Beim Installieren **„Add python.exe to PATH“** anhaken. Oder in der Eingabeaufforderung: `winget install Python.Python.3.13` |
+| **Webspace mit PHP 8.1+, SQLite (FTS5), HTTPS** | Siehe [HOSTING.md](HOSTING.md). Ein günstiger Tarif für 1 bis 5 € im Monat reicht |
+| **FTP-Zugang zum Webspace** | Findest du im Kundenbereich deines Anbieters. SSH geht auch und ist schneller |
+
+Deine Noten sollten in Ordnern liegen, zum Beispiel so:
+
+```
+Noten\                         ← diesen Ordner wählst du beim Einrichten
+  Griffschrift\                ← wird Hauptordner „Griffschrift“ (= Filter in der App)
+    Walzer\                    ← bleibt Unterordner
+    Polka\
+  Noten\                       ← Hauptordner „Noten“
+  Liedtexte\                   ← Hauptordner „Liedtexte“
+```
+
+> **Wichtig:** Jeder Hauptordner wird in der App zugleich ein **Suchbegriff/Filter**, z. B. die
+> Filter-Knöpfe „Griffschrift“, „Noten“, „Liedtexte“. Lege darum wenige, grobe Hauptordner an
+> (nach Art oder Instrument) und sortiere feiner in Unterordnern.
+
+Unterstützt werden PDF, JPG, PNG, GIF, WEBP, BMP, TIF sowie Videos und Audio. Videos können am PC
+bleiben und werden dann nicht hochgeladen.
+
+Keine Sammlung am PC? Kein Problem: Überspringe Schritt 2 des Assistenten. Die Noten kommen dann
+später direkt im Browser per Foto oder PDF in die App.
+
+---
+
+## 1. Webspace vorbereiten (einmalig, im Kundenbereich des Anbieters)
+
+1. **Subdomain anlegen**, z. B. `noten.meine-domain.de`. Als Zielordner einen neuen, leeren Ordner
+   angeben, z. B. `noten`. Wer keine eigene Domain hat, nimmt die Adresse, die der Anbieter mitliefert.
+2. **SSL/HTTPS einschalten** für diese Subdomain (meist „Let's Encrypt“, kostenlos). Ohne HTTPS
+   funktionieren Offline-Speichern und „App auf den Startbildschirm“ nicht.
+3. **PHP-Version** auf 8.1 oder neuer stellen (meist unter „PHP-Einstellungen“).
+4. **FTP-Zugangsdaten** notieren: Server (z. B. `ftp.mein-anbieter.de`), Benutzername und Passwort.
+   Gut zu wissen: In welchem Ordner landet man nach der FTP-Anmeldung? Der Zielordner im Assistenten
+   wird **von dort aus** angegeben, z. B. `noten` oder `www/noten`.
+5. *Optional prüfen:* Die Datei `check.php` aus diesem Paket per FTP in den Ordner laden und
+   `https://noten.meine-domain.de/check.php` öffnen. Bei „SQLite“ und „Volltext (FTS5)“ muss **ja**
+   stehen. Danach `check.php` wieder löschen.
+
+---
+
+## 2. Notenmappe herunterladen
+
+- **Mit Git:** `git clone <Adresse dieses Projekts> C:\Notenmappe`
+- **Ohne Git:** Auf der Projektseite „Code → Download ZIP“ wählen und nach z. B. `C:\Notenmappe` entpacken.
+
+Ein Ordner ohne OneDrive-Synchronisierung ist am besten, weil dort später viele Dateien entstehen.
+
+---
+
+## 3. Einrichten.bat – der Assistent
+
+Doppelklick auf **`Einrichten.bat`**. Der Assistent fragt vier Dinge ab. Ein Eingabevorschlag steht in
+`[Klammern]` und wird mit Enter übernommen:
+
+1. **Werkzeuge installieren:** Das geschieht automatisch und dauert 1 bis 3 Minuten.
+2. **Deine Sammlung:** Du wählst den Ordner mit deinen Noten. Jeder Unterordner wird ein Hauptordner.
+   Je Hauptordner kannst du den Namen in der App ändern und ein Instrument vorgeben (z. B. Steirische,
+   Gitarre, Gesang). Bei Video-Ordnern fragt der Assistent, ob sie nur am PC bleiben sollen.
+3. **Deine Anmeldung:** Benutzername und Passwort für die App. Du bist damit der **Besitzer** und
+   kannst später in der App Mitspieler anlegen. Das Passwort wird nur verschlüsselt (als Hash) gespeichert.
+4. **Dein Webspace:** Adresse, FTP-Server, Benutzer und Zielordner. Die Verbindung wird gleich getestet.
+   Das FTP-Passwort wird nur gespeichert, wenn du das ausdrücklich willst. Sonst fragt das Hochladen
+   jedes Mal danach.
+
+Einen einzelnen Schritt wiederholen (z. B. ein Passwort ändern) geht so:
+`Einrichten.bat` erneut starten und bei den anderen Schritten Enter drücken. Für das Passwort
+gibt es zusätzlich `deploy\Passwort setzen.bat`.
+
+Der Assistent legt diese Dateien an. Sie enthalten deine Zugänge und gehören **nie** in ein
+öffentliches Git:
+
+| Datei | Inhalt |
+|---|---|
+| `indexer\config.json` | deine Sammlungsordner (Vorlage mit allen Optionen: `config.sample.json`) |
+| `deploy\zugang.local.json` | Benutzer + Passwort-Hash für die App |
+| `deploy\ziel.local.json` | Webspace-Zugang (Vorlage: `ziel.sample.json`) |
+
+---
+
+## 4. Sammlung einlesen – `Index aktualisieren.bat`
+
+Doppelklick. Das Skript
+
+- kopiert deine Noten nach `data\files`. **Die Originale werden nie verändert.**
+- liest Titel, PDF-Eigenschaften und Text aus. Bei Fotos und Scans geschieht das per Texterkennung,
+  damit die Suche auch Liedtexte findet.
+- erkennt Tanzarten (Walzer, Polka …), Merkmale (Weihnachten, Lied …) und Hefte mit Inhaltsverzeichnis.
+- erzeugt Vorschaubilder und den Suchindex `data\index.db`.
+
+Das erste Einlesen dauert bei einigen tausend Dateien leicht eine Stunde oder länger. Danach werden
+nur Neues und Geändertes eingelesen, meist in Sekunden.
+
+**Texterkennung:** Sie nutzt die in Windows eingebaute Erkennung. Dafür muss die Sprache
+„Deutsch“ installiert sein (Einstellungen → Zeit und Sprache → Sprache). Ohne sie läuft das Einlesen
+trotzdem, Fotos sind dann nur über Titel und Ordner auffindbar.
+
+*Optional: lokal ansehen.* `Notenmappe starten.bat` öffnet die App auf dem PC. Dafür braucht es
+ein portables PHP im Ordner `tools\php`: Das Windows-ZIP „VS17 x64 Non Thread Safe“ von
+[windows.php.net/download](https://windows.php.net/download/) dorthin entpacken.
+
+---
+
+## 5. Auf den Webspace hochladen – `Webspace aktualisieren.bat`
+
+Doppelklick. Übertragen werden die App, deine Noten, die Vorschaubilder und der Suchindex.
+
+- **Beim ersten Mal wird alles übertragen.** Bei 3 GB über FTP dauert das je nach Leitung 1 bis 4 Stunden.
+  **Abbrechen und neu starten ist jederzeit möglich.** Das Skript macht dort weiter, wo es aufgehört hat.
+- **Danach** wird nur Neues und Geändertes übertragen. Am Server wird gelöscht, was es am PC nicht mehr gibt.
+- `Webspace aktualisieren.bat --probe` zeigt nur an, was passieren würde.
+
+Dann im Browser die Adresse öffnen (z. B. `https://noten.meine-domain.de`) und anmelden. Fertig!
+
+**Am Handy/Tablet:** Die Adresse öffnen und dann „Zum Home-Bildschirm“ wählen (iPhone: Teilen-Symbol;
+Android: Menü ⋮). Danach startet die Notenmappe wie eine App.
+
+---
+
+## 6. Im Alltag
+
+| Was | Wie |
+|---|---|
+| Neue Noten am PC in die Ordner gelegt | `Index aktualisieren.bat`, dann `Webspace aktualisieren.bat` |
+| Unterwegs ein Stück dazu | In der App **⬆ Hochladen** (Foto oder PDF) – kein PC nötig |
+| Mitspieler einladen | In der App unter Benutzer anlegen, oder eine Mappe per Link freigeben (1 Tag bis unbegrenzt) |
+| Neuer Hauptordner | Am PC einen neuen Unterordner anlegen und `Einrichten.bat` erneut starten (Schritt 2), oder in der App beim Hochladen „+ neuer Hauptordner …“ |
+
+**Mappen, Favoriten, Freigaben und Benutzer** liegen am Server in `_data/user.db`. Dasselbe gilt
+für die im Browser hochgeladenen Noten in `_data/uploads/`. **Der Server ist hier führend.** Das
+Hochladen vom PC überschreibt sie nie, außer mit `--userdb`, was du normalerweise nicht brauchst.
+
+---
+
+## 7. Sicherung
+
+Lade den Ordner `_data` am Server ab und zu per FTP herunter (z. B. mit [FileZilla](https://filezilla-project.org/)).
+Wichtig sind vor allem `_data/user.db` und `_data/uploads/`. Alles andere entsteht am PC neu.
+
+---
+
+## Ohne Windows
+
+Mac und Linux gehen auch, nur ohne Texterkennung für Fotos:
+
+```bash
+python3 tools/einrichten.py                 # Assistent
+.venv/bin/python indexer/notenindex.py      # Sammlung einlesen
+.venv/bin/python deploy/hochladen.py        # hochladen
+```
+
+---
+
+## Wenn etwas nicht klappt
+
+| Meldung / Problem | Lösung |
+|---|---|
+| „FTP-Verbindung fehlgeschlagen“ mit Hinweis auf FTPS | Der Server kann kein verschlüsseltes FTP. Im Assistenten bei „Verschlüsselt (FTPS)?“ **nein** wählen. Das nur tun, wenn der Anbieter wirklich kein FTPS anbietet |
+| „FTP-Anmeldung abgelehnt“ | Benutzer/Passwort prüfen. Manche Anbieter verlangen den Benutzer in der Form `name@domain` |
+| „kann kein MLSD“ | Sehr alter FTP-Server. Anbieter fragen oder SSH verwenden |
+| Im Browser „Fehler 500“ oder eine leere Seite | PHP-Version im Kundenbereich auf 8.1+ stellen. Mit `check.php` prüfen |
+| Im Browser „config.php fehlt“ | `Webspace aktualisieren.bat` lief noch nicht vollständig. Erneut starten |
+| Anmelden geht nicht | `deploy\Passwort setzen.bat`, dann `Webspace aktualisieren.bat` |
+| Hochladen im Browser scheitert bei großen PDFs | Upload-Grenze des Webspace erhöhen (PHP-Einstellungen: `upload_max_filesize` und `post_max_size` auf 64M) |
+| Mappen/Uploads im Browser lassen sich nicht speichern | Der Ordner `_data` muss für PHP beschreibbar sein. Per FTP die Rechte von `_data` auf 755 setzen, bei manchen Anbietern 775 |
+| Erstes Hochladen bricht immer wieder ab | Einfach neu starten. Es geht dort weiter, wo es aufgehört hat |
+
+---
+
+## Urheberrecht
+
+Gekaufte Noten dürfen meist nicht vervielfältigt oder öffentlich weitergegeben werden. Die
+Notenmappe ist für die **eigene** Sammlung und die eigene Spielgruppe gedacht. Freigabe-Links
+laufen ab und sind nicht öffentlich auffindbar.

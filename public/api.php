@@ -1,0 +1,1270 @@
+<?php
+// JSON-Schnittstelle der Notenmappe
+declare(strict_types=1);
+require __DIR__ . '/lib.php';
+
+$a = $_GET['a'] ?? '';
+$in = [];
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $in = json_decode(file_get_contents('php://input') ?: '{}', true) ?: [];
+}
+$p = fn(string $k, $d = null) => $in[$k] ?? $_GET[$k] ?? $d;
+
+// --------------------------------------------------------------- ohne Login
+if ($a === 'login') {
+    if (login((string)$p('user', ''), (string)$p('pass', ''))) json_out(['ok' => true]);
+    json_out(['error' => 'Benutzer oder Passwort falsch'], 403);
+}
+if ($a === 'logout') {
+    start_session();
+    session_destroy();
+    json_out(['ok' => true]);
+}
+if ($a === 'share_view') {
+    json_out(share_view((string)$p('t', '')));
+}
+
+require_login();
+$U = udb();
+$I = idx();
+
+switch ($a) {
+    // ----------------------------------------------------------- Überblick
+    case 'info':
+        $meta = [];
+        foreach ($I->query('select key, value from meta') as $r) $meta[$r['key']] = $r['value'];
+        $sources = json_decode($meta['sources'] ?? '[]', true);
+        $counts = [];
+        $seenCat = [];
+        foreach ($I->query('select uid, src, sha1 from files where parent is null') as $r) {
+            $c = item_cat($r);
+            if (isset($seenCat[$c][$r['sha1']]) || isset(hidden_keys()[$r['sha1']])) continue;
+            $seenCat[$c][$r['sha1']] = 1;
+            $counts[$c] = ($counts[$c] ?? 0) + 1;
+        }
+        foreach (upload_rows() as $r) { $c = item_cat($r); $counts[$c] = ($counts[$c] ?? 0) + 1; }
+        // neue Installation ohne Index: Standard-Kategorien für hochgeladene Noten
+        $have = array_column($sources, 'key');
+        foreach (DEFAULT_CATS as $k => $l) if (!in_array($k, $have, true)) $sources[] = ['key' => $k, 'label' => $l, 'cat' => $k, 'virtual' => true];
+        // eigene Kategorien: erste Ebene selbst angelegter Ordner und hochgeladener Dateien
+        $known = array_merge($have, array_keys(DEFAULT_CATS), ['up', 'text']);
+        $own = [];
+        foreach ($U->query('select path from vfolders') as $v) $own[explode('/', $v['path'])[0]] = 1;
+        foreach (upload_rows() as $r) $own[item_cat($r)] = 1;
+        foreach (overrides() as $o) if (!empty($o['cat'])) $own[$o['cat']] = 1;
+        foreach (array_keys($own) as $k) {
+            $k = (string)$k;
+            if ($k !== '' && !in_array($k, $known, true)) $sources[] = ['key' => $k, 'label' => $k, 'cat' => $k, 'custom' => true];
+        }
+        foreach ($sources as &$s) {
+            // Quellen, die nur einer anderen Kategorie zuarbeiten (gsb → gs), nicht als eigene Kategorie zeigen
+            $s['alias'] = ($s['cat'] ?? $s['key']) !== $s['key'];
+            $s['n'] = $counts[$s['key']] ?? 0;
+            $s['available'] = isset(cfg('sources')[$s['key']]) || !empty($s['virtual']) || !empty($s['custom']);
+        }
+        unset($s);
+        // leere Standard-Kategorien nicht anzeigen, wenn es schon eine Sammlung gibt
+        $sources = array_values(array_filter($sources, fn($s) => empty($s['virtual']) || $s['n'] > 0 || count($have) === 0 || in_array($s['key'], ALWAYS_CATS, true)));
+        // Quellen ohne Dateien auf diesem Server (z. B. Lernvideos am Webspace) ausblenden
+        $sources = array_values(array_filter($sources, fn($s) => !in_array($s['key'], hidden_srcs(), true)));
+        $dances = [];
+        $tags = [];
+        foreach (array_merge($I->query('select uid, dance, tags from files')->fetchAll(), array_values(upload_rows())) as $r) {
+            $ov = overrides()[$r['uid']] ?? null;
+            $d = ($ov && $ov['dance']) ? ($ov['dance'] === '-' ? '' : $ov['dance']) : $r['dance'];
+            if ($d !== '') $dances[$d] = ($dances[$d] ?? 0) + 1;
+            foreach (array_filter(explode('|', $r['tags'])) as $t) $tags[$t] = ($tags[$t] ?? 0) + 1;
+        }
+        arsort($dances);
+        $tags = array_diff_key($tags, $dances);
+        arsort($tags);
+        json_out([
+            'app_name' => cfg('app_name') ?? 'Notenmappe',
+            'built_at' => $meta['built_at'] ?? null,
+            'sources' => $sources,
+            'dances' => $dances,
+            'tags' => $tags,
+            'lists' => lists_overview(),
+            'stars' => (int)$U->query('select count(*) from stars where user=' . $U->quote(ukey()))->fetchColumn(),
+            'auth' => auth_enabled(),
+            'user' => current_user(),
+            'ukey' => ukey(),
+            'admin' => user_can('admin'),
+            'see_all' => user_can('see_all'),
+            'can_upload' => user_can('upload'),
+            'owner' => is_owner(),
+            'hidden_n' => is_owner() ? count(hidden_keys()) : 0,
+            'authors' => pinfo_counts('author'),
+            'psources' => pinfo_counts('source'),
+            'rights' => pinfo_counts('rights'),
+            'others_lists' => others_lists(),
+            'instruments' => INSTRUMENTS,
+            'uploads' => count(upload_rows()),
+            'upload_max' => upload_limit(),
+        ]);
+
+    // ----------------------------------------------------------- Struktur-Ansicht
+    case 'folder_files':
+        // Dateien genau dieses Ordners (ohne Unterordner), mit Anzahl der Stücke bei Heften
+        $q = $I->prepare('select f.*, (select count(*) from files c where c.parent = f.uid) nparts
+            from files f where f.folder = ? and f.parent is null');
+        $q->execute([(string)$p('folder', '')]);
+        $stars = [];
+        foreach ($U->query('select sha1 from stars where user=' . $U->quote(ukey())) as $r) $stars[$r['sha1']] = 1;
+        $out = [];
+        $rows = $q->fetchAll();
+        // Originale gelöschter Kopien, die früher in diesem Ordner lagen, verknüpft mitzeigen
+        $fo = (string)$p('folder', '');
+        $shas = [];
+        foreach (merged() as $sha => $lst) foreach ($lst as [$mf]) if ($mf === $fo) $shas[$sha] = 1;
+        if ($shas) {
+            $ph = implode(',', array_fill(0, count($shas), '?'));
+            $mq = $I->prepare("select f.*, (select count(*) from files c where c.parent = f.uid) nparts, 1 linkedhere
+                from files f where f.parent is null and f.sha1 in ($ph) and f.folder != ?");
+            $mq->execute([...array_keys($shas), $fo]);
+            $seen = [];
+            foreach ($mq->fetchAll() as $r) if (!isset($seen[$r['sha1']])) { $seen[$r['sha1']] = 1; $rows[] = $r; }
+        }
+        foreach (upload_rows() as $r) if ($r['folder'] === $fo) $rows[] = $r;
+        foreach ($rows as $f) {
+            if (isset(hidden_keys()[$f['key'] ?? $f['sha1']])) continue;
+            $n = isset(user_tocs()[$f['sha1']]) ? count(user_tocs()[$f['sha1']]) : (int)$f['nparts'];
+            $out[] = present($f, ['nparts' => $n, 'star' => isset($stars[$f['sha1']]), 'linkedhere' => !empty($f['linkedhere'])]);
+        }
+        usort($out, fn($a, $b) => strnatcasecmp(norm($a['title']), norm($b['title'])));
+        json_out($out);
+
+    case 'parts':
+        $f = get_file_by($p('uid'), $p('h'));
+        if (!$f) json_out(['error' => 'nicht gefunden'], 404);
+        json_out(array_map(fn($x) => present($x), heft_parts($f)));
+
+    case 'folders':
+        json_out(all_folders());
+
+    case 'vfolder_create':
+        if (!user_can('upload')) json_out(['error' => 'Keine Berechtigung zum Hochladen'], 403);
+        // leeren (virtuellen) Ordner anlegen, z. B. "gs/Weihnachtslieder"
+        $path = clean_folder((string)$p('path', ''));
+        if ($path === '') json_out(['error' => 'Bitte einen Ordnernamen angeben'], 400);
+        // oberste Ebene = neue Kategorie (Filter); nicht doppelt zu einer bestehenden anlegen
+        if (!str_contains($path, '/')) {
+            foreach (cat_labels() + src_cats() as $k => $l) {
+                if (mb_strtolower($path) === mb_strtolower((string)$k) || mb_strtolower($path) === mb_strtolower((string)$l))
+                    json_out(['error' => "Die Kategorie „{$l}“ gibt es schon"], 400);
+            }
+        }
+        $U->prepare('insert or ignore into vfolders(path) values(?)')->execute([$path]);
+        json_out(['ok' => true, 'path' => $path]);
+
+    case 'vfolder_delete':
+        if (!user_can('upload')) json_out(['error' => 'Keine Berechtigung zum Hochladen'], 403);
+        // nur leere, selbst angelegte Ordner
+        $path = clean_folder((string)$p('path', ''));
+        foreach (all_folders() as $f) if (($f['path'] === $path || str_starts_with($f['path'], $path . '/')) && $f['n'] > 0)
+            json_out(['error' => 'Der Ordner ist nicht leer'], 400);
+        $U->prepare('delete from vfolders where path=? or path like ?')->execute([$path, $path . '/%']);
+        json_out(['ok' => true]);
+
+    // ----------------------------------------------------------- Suche
+    case 'search':
+        json_out(search($p));
+
+    case 'file':
+        $f = get_file_by($p('uid'), $p('h'));
+        if (!$f) json_out(['error' => 'nicht gefunden'], 404);
+        $key = $f['key'] ?? $f['sha1'];
+        $same = $I->prepare('select folder, uid from files where sha1=? and parent is null order by folder');
+        $same->execute([$f['sha1']]);
+        // Stimmen/Fassungen desselben Stücks (auch per Hand zugeordnete und hochgeladene)
+        $vs = array_values(array_filter(piece_voices(piece_of($f)), fn($v) => $v['key'] !== $key
+            && !($v['sha1'] === $f['sha1'] && empty($v['parent']) && empty($f['parent']))));
+        $inlists = $U->prepare('select distinct l.id, l.name from list_items i join lists l on l.id=i.list_id where (i.sha1=? or i.uid=?) and l.user=?');
+        $inlists->execute([$key, $f['uid'], ukey()]);
+        $star = $U->prepare('select 1 from stars where (sha1=? or uid=?) and user=' . $U->quote(ukey()));
+        $star->execute([$key, $f['uid']]);
+        $toc = null;
+        if (empty($f['parent']) && $f['kind'] === 'pdf' && (int)$f['pages'] >= 2) {
+            $toc = array_map(fn($x) => present($x), heft_parts($f));
+        }
+        $heftRow = null;
+        if (!empty($f['parent'])) {
+            $hq = $I->prepare('select * from files where uid=?');
+            $hq->execute([$f['parent']]);
+            if ($h = $hq->fetch()) $heftRow = present($h);
+        }
+        json_out(present($f, [
+            'toc' => $toc,
+            'toc_user' => isset(user_tocs()[$f['sha1']]),
+            'heft_item' => $heftRow,
+            'meta' => array_filter([
+                'Titel' => $f['meta_title'], 'Autor' => $f['meta_author'],
+                'Thema' => $f['meta_subject'], 'Stichwörter' => $f['meta_keywords'],
+            ]),
+            'text' => mb_substr((string)$f['text'], 0, 4000),
+            'width' => $f['width'], 'height' => $f['height'],
+            // echte Ordner + Ordner gelöschter Kopien (verknüpft)
+            'folders' => array_merge($same->fetchAll(), empty($f['parent']) ? array_map(
+                fn($x) => ['folder' => $x[0], 'uid' => null, 'linked' => true, 'name' => $x[1]], merged()[$f['sha1']] ?? []) : []),
+            'versions' => $vs,
+            'lists' => $inlists->fetchAll(),
+            'star' => (bool)$star->fetchColumn(),
+        ]));
+
+    case 'opened':
+        $f = get_file_by($p('uid'), $p('h'));
+        if ($f) $U->prepare("insert or replace into recent(user, uid, sha1, opened) values(?,?,?,datetime('now'))")->execute([ukey(), $f['uid'], $f['key'] ?? $f['sha1']]);
+        json_out(['ok' => true]);
+
+    // ----------------------------------------------------------- Bewertung (1–5, 0 = löschen)
+    case 'rate':
+        $f = get_file_by($p('uid'), $p('h'));
+        if (!$f) json_out(['error' => 'nicht gefunden'], 404);
+        $key = $f['key'] ?? $f['sha1'];
+        $r = max(0, min(5, (int)$p('r', 0)));
+        if ($r) $U->prepare('insert or replace into ratings(user, key, uid, r) values(?,?,?,?)')->execute([ukey(), $key, $f['uid'], $r]);
+        else $U->prepare('delete from ratings where user=? and key=?')->execute([ukey(), $key]);
+        json_out(['ok' => true, 'rating' => $r]);
+
+    // ----------------------------------------------------------- Favoriten
+    case 'star':
+        $f = get_file_by($p('uid'), $p('h'));
+        if (!$f) json_out(['error' => 'nicht gefunden'], 404);
+        $key = $f['key'] ?? $f['sha1'];
+        if ($p('on')) {
+            $U->prepare('insert or replace into stars(user, uid, sha1) values(?,?,?)')->execute([ukey(), $f['uid'], $key]);
+        } else {
+            $U->prepare('delete from stars where (uid=? or sha1=?) and user=?')->execute([$f['uid'], $key, ukey()]);
+        }
+        json_out(['ok' => true]);
+
+    // ----------------------------------------------------------- Inhaltsverzeichnisse von Heften
+    case 'toc_get':
+        $f = get_file_by(null, (string)$p('h'));
+        if (!$f) json_out(['error' => 'nicht gefunden'], 404);
+        $heads = [];
+        $q = $I->prepare('select page, head from pagetext where sha1=? order by page');
+        $q->execute([$f['sha1']]);
+        foreach ($q->fetchAll() as $r) $heads[(int)$r['page']] = $r['head'];
+        json_out([
+            'title' => present($f)['title'], 'pages' => (int)$f['pages'], 'sha1' => $f['sha1'],
+            'user' => isset(user_tocs()[$f['sha1']]),
+            'entries' => isset(user_tocs()[$f['sha1']])
+                ? array_values(array_map(fn($x) => ['t' => $x['t'], 'p' => (int)$x['p']] + (!empty($x['e']) ? ['e' => (int)$x['e']] : []), user_tocs()[$f['sha1']]))
+                : array_map(fn($x) => ['t' => $x['title'], 'p' => (int)$x['page_from'], 'src' => $x['part_src']], heft_parts($f)),
+            'heads' => $heads,
+        ]);
+
+    case 'toc_save':
+        $f = get_file_by(null, (string)$p('h'));
+        if (!$f) json_out(['error' => 'nicht gefunden'], 404);
+        $ents = [];
+        foreach ((array)$p('entries', []) as $e) {
+            $t = trim((string)($e['t'] ?? ''));
+            $pg = (int)($e['p'] ?? 0);
+            $end = (int)($e['e'] ?? 0);
+            if ($t !== '' && $pg >= 1 && $pg <= (int)$f['pages']) $ents[] = ['t' => $t, 'p' => $pg] + ($end > $pg ? ['e' => $end] : []);
+        }
+        if ($p('reset')) {
+            $U->prepare('delete from tocs where sha1=?')->execute([$f['sha1']]);
+        } else {
+            usort($ents, fn($a, $b) => $a['p'] <=> $b['p']);
+            $U->prepare("insert or replace into tocs(sha1, entries, offset, updated) values(?,?,?,datetime('now'))")
+                ->execute([$f['sha1'], json_encode($ents, JSON_UNESCAPED_UNICODE), (int)$p('offset', 0)]);
+        }
+        json_out(['ok' => true]);
+
+    case 'toc_parse':
+        $f = get_file_by(null, (string)$p('h'));
+        if (!$f) json_out(['error' => 'nicht gefunden'], 404);
+        json_out(toc_parse($f, (string)$p('text', ''), $p('offset')));
+
+    // ----------------------------------------------------------- Korrekturen
+    case 'override':
+        $f = get_file_by($p('uid'), $p('h'));
+        if (!$f) json_out(['error' => 'nicht gefunden'], 404);
+        $fields = ['title' => trim((string)$p('title', '')), 'dance' => trim((string)$p('dance', '')),
+            'tags' => trim((string)$p('tags', '')), 'cat' => trim((string)$p('cat', '')) ?: null];
+        if ($p('instrument') !== null) $fields['instrument'] = trim((string)$p('instrument'));
+        // geänderter Titel: Stück neu zuordnen (z. B. Schreibfehler behoben → passt zu den vorhandenen Fassungen),
+        // außer das Stück wurde von Hand einem anderen zugeordnet
+        if ($fields['title'] !== '') {
+            $ov = overrides()[$f['uid']] ?? null;
+            $manual = $ov && ($ov['piece'] ?? '') !== '' && $ov['piece'] !== piece_key((string)($ov['title'] ?: $f['title']));
+            if (!$manual) $fields['piece'] = piece_key($fields['title']);
+        }
+        if ($f['src'] === 'up') {
+            if (isset($fields['piece'])) $U->prepare('update uploads set piece=? where id=?')->execute([$fields['piece'], $f['upload_id']]);
+            $U->prepare('update uploads set title=?, dance=?, tags=?, cat=coalesce(?, cat), instrument=coalesce(?, instrument) where id=?')->execute([
+                $fields['title'] ?: $f['title'], $fields['dance'] === '-' ? '' : ($fields['dance'] ?: $f['dance']),
+                $fields['tags'] === '-' ? '' : $fields['tags'], $fields['cat'],
+                isset($fields['instrument']) ? ($fields['instrument'] === '-' ? '' : $fields['instrument']) : null,
+                $f['upload_id']]);
+        } else {
+            set_override($f, $fields);
+        }
+        json_out(['ok' => true]);
+
+    // Komponist/Autor, Quelle, Rechte
+    case 'pinfo':
+        $f = get_file_by($p('uid'), $p('h'));
+        if (!$f) json_out(['error' => 'nicht gefunden'], 404);
+        $v = [];
+        foreach (['author', 'source', 'rights'] as $k) if ($p($k) !== null) $v[$k] = $p($k);
+        pinfo_save($f, $v);
+        json_out(['ok' => true]);
+
+    // Stücke online ausblenden bzw. wieder zeigen (nur Besitzer; die Dateien bleiben erhalten)
+    case 'hide':
+        if (!is_owner()) json_out(['error' => 'Nur der Besitzer kann Stücke ausblenden'], 403);
+        $on = (bool)$p('on', true);
+        $n = 0;
+        foreach (array_slice((array)$p('uids', []), 0, 5000) as $uid) {
+            $f = get_file_by((string)$uid, null);
+            if (!$f) continue;
+            $key = $f['key'] ?? $f['sha1'];
+            if ($on) $U->prepare('insert or replace into hidden(key, uid, title, user) values(?,?,?,?)')->execute([$key, $f['uid'], $f['title'], ukey()]);
+            else $U->prepare('delete from hidden where key=?')->execute([$key]);
+            $n++;
+        }
+        json_out(['ok' => true, 'n' => $n]);
+
+    // Angaben für viele Stücke auf einmal (nur die übergebenen Felder ändern)
+    case 'pinfo_bulk':
+        $v = [];
+        foreach (['author', 'source', 'rights'] as $k) if ($p($k) !== null) $v[$k] = $p($k);
+        $n = 0;
+        if ($v) foreach (array_slice((array)$p('uids', []), 0, 5000) as $uid) {
+            $f = get_file_by((string)$uid, null);
+            if ($f) { pinfo_save($f, $v); $n++; }
+        }
+        json_out(['ok' => true, 'n' => $n]);
+
+    // ----------------------------------------------------------- Stimmen eines Stücks verknüpfen
+    case 'piece_link':
+        // Datei uid als weitere Stimme zum Stück der Datei "to" legen
+        $f = get_file_by($p('uid'), null);
+        $t = get_file_by($p('to'), null);
+        if (!$f || !$t) json_out(['error' => 'nicht gefunden'], 404);
+        set_piece($f, piece_of($t));
+        json_out(['ok' => true, 'piece' => piece_of($t)]);
+
+    case 'piece_unlink':
+        $f = get_file_by($p('uid'), null);
+        if (!$f) json_out(['error' => 'nicht gefunden'], 404);
+        set_piece($f, 'eigen:' . $f['uid']);
+        json_out(['ok' => true]);
+
+    // ----------------------------------------------------------- Hochladen
+    case 'upload':
+        if (!user_can('upload')) json_out(['error' => 'Keine Berechtigung zum Hochladen'], 403);
+        json_out(handle_upload());
+
+    case 'upload_delete':
+        $f = get_file_by($p('uid'), null);
+        if (!$f || $f['src'] !== 'up') json_out(['error' => 'Nur hochgeladene Dateien können gelöscht werden'], 400);
+        if (!can_delete_upload($f)) json_out(['error' => 'Löschen darf nur, wer die Datei hochgeladen hat'], 403);
+        if ($path = upload_path($f)) @unlink($path);
+        @unlink(upload_dir() . '/thumbs/' . $f['sha1'] . '.jpg');
+        $U->prepare('delete from uploads where id=?')->execute([$f['upload_id']]);
+        $U->prepare('delete from list_items where uid=?')->execute([$f['uid']]);
+        $U->prepare('delete from overrides where uid=?')->execute([$f['uid']]);
+        $U->prepare('delete from pinfo where uid=?')->execute([$f['uid']]);
+        json_out(['ok' => true]);
+
+    // ----------------------------------------------------------- Listen
+    case 'lists':
+        json_out(lists_overview());
+
+    case 'list_create':
+        $name = trim((string)$p('name', ''));
+        if ($name === '') json_out(['error' => 'Name fehlt'], 400);
+        $pos = (int)$U->query('select coalesce(max(pos),0)+1 from lists where user=' . $U->quote(ukey()))->fetchColumn();
+        $U->prepare('insert into lists(name, pos, user) values(?,?,?)')->execute([$name, $pos, ukey()]);
+        $id = (int)$U->lastInsertId();
+        // optional: Inhalte eines Ordners oder einer Suche übernehmen
+        $add = $p('uids', []);
+        if ($p('folder')) {
+            $q = $I->prepare("select uid from files where folder=? or folder like ? order by folder, title");
+            $q->execute([$p('folder'), $p('folder') . '/%']);
+            $add = array_column($q->fetchAll(), 'uid');
+        }
+        if ($add) list_add($id, $add);
+        json_out(['id' => $id, 'lists' => lists_overview()]);
+
+    case 'list_rename':
+        own_list((int)$p('id'));
+        $U->prepare("update lists set name=?, updated=datetime('now') where id=?")->execute([trim((string)$p('name')), (int)$p('id')]);
+        json_out(['lists' => lists_overview()]);
+
+    case 'list_delete':
+        own_list((int)$p('id'));
+        $U->prepare('delete from list_items where list_id=?')->execute([(int)$p('id')]);
+        $U->prepare('delete from lists where id=?')->execute([(int)$p('id')]);
+        $U->prepare("delete from shares where kind='list' and ref=?")->execute([(string)(int)$p('id')]);
+        json_out(['lists' => lists_overview()]);
+
+    case 'lists_reorder':
+        $st = $U->prepare('update lists set pos=? where id=? and user=' . $U->quote(ukey()));
+        foreach (array_values((array)$p('ids', [])) as $i => $id) $st->execute([$i, (int)$id]);
+        json_out(['lists' => lists_overview()]);
+
+    case 'list_items':
+        can_read_list((int)$p('id'));
+        json_out(list_items((int)$p('id')));
+
+    case 'list_add':
+        own_list((int)$p('id'));
+        $n = list_add((int)$p('id'), (array)$p('uids', []));
+        json_out(['added' => $n, 'lists' => lists_overview()]);
+
+    // ----------------------------------------------------------- Benutzer (nur mit Recht „Benutzer verwalten“)
+    case 'users':
+        if (!user_can('admin')) json_out(['error' => 'Keine Berechtigung'], 403);
+        $out = [];
+        foreach (all_users() as $n => $u) $out[] = ['name' => $n, 'admin' => $u['admin'], 'see_all' => $u['see_all'], 'upload' => $u['upload'],
+            'source' => $u['source'], 'owner' => $u['owner'], 'me' => $n === current_user()];
+        json_out($out);
+
+    case 'user_save':
+        if (!user_can('admin')) json_out(['error' => 'Keine Berechtigung'], 403);
+        $name = trim((string)$p('name', ''));
+        $pass = (string)$p('password', '');
+        if ($name === '' || mb_strlen($name) > 60 || preg_match('/[\x00-\x1f]/', $name)) json_out(['error' => 'Ungültiger Benutzername'], 400);
+        $all = all_users();
+        if (!empty($all[$name]['owner'])) json_out(['error' => 'Der Besitzer der Notenmappe kann hier nicht geändert werden'], 400);
+        if (!isset($all[$name]) && $pass === '') json_out(['error' => 'Passwort fehlt'], 400);
+        if ($pass !== '' && mb_strlen($pass) < 8) json_out(['error' => 'Passwort: mindestens 8 Zeichen'], 400);
+        $row = $U->prepare('select * from users where name=?');
+        $row->execute([$name]);
+        $old = $row->fetch() ?: ['hash' => null];
+        $U->prepare('insert or replace into users(name, hash, admin, see_all, upload) values(?,?,?,?,?)')->execute([
+            $name, $pass !== '' ? password_hash($pass, PASSWORD_DEFAULT) : $old['hash'], $p('admin') ? 1 : 0, $p('see_all') ? 1 : 0, $p('upload') ? 1 : 0]);
+        json_out(['ok' => true]);
+
+    case 'user_delete':
+        if (!user_can('admin')) json_out(['error' => 'Keine Berechtigung'], 403);
+        $name = (string)$p('name', '');
+        $u = all_users()[$name] ?? null;
+        if (!$u) json_out(['error' => 'unbekannt'], 404);
+        if ($u['owner'] || $name === current_user()) json_out(['error' => 'Diesen Benutzer kann man nicht löschen'], 400);
+        if ($u['source'] === 'config') json_out(['error' => 'Dieser Benutzer steht in der Server-Konfiguration – bitte dort entfernen lassen'], 400);
+        $U->prepare('delete from users where name=?')->execute([$name]);
+        json_out(['ok' => true]);
+
+    case 'list_text_add':
+        // Eintrag ohne Noten (nur Titel/Notiz), z. B. Stück, das man auswendig spielt
+        own_list((int)$p('id'));
+        $title = trim((string)$p('title', ''));
+        if ($title === '') json_out(['error' => 'Titel fehlt'], 400);
+        $uid = 'text:' . bin2hex(random_bytes(6));
+        $pos = $U->prepare('select coalesce(max(pos),0)+1 from list_items where list_id=?');
+        $pos->execute([(int)$p('id')]);
+        $U->prepare('insert into list_items(list_id, uid, sha1, title, pos, note) values(?,?,?,?,?,?)')
+            ->execute([(int)$p('id'), $uid, $uid, $title, (int)$pos->fetchColumn(), trim((string)$p('note', ''))]);
+        $U->prepare("update lists set updated=datetime('now') where id=?")->execute([(int)$p('id')]);
+        json_out(['ok' => true, 'lists' => lists_overview()]);
+
+    case 'list_remove':
+        $U->prepare('delete from list_items where id=? and list_id in (select id from lists where user=?)')->execute([(int)$p('item'), ukey()]);
+        json_out(['lists' => lists_overview()]);
+
+    case 'list_reorder':
+        own_list((int)$p('id'));
+        $st = $U->prepare('update list_items set pos=? where id=? and list_id=?');
+        foreach (array_values((array)$p('items', [])) as $i => $item) $st->execute([$i, (int)$item, (int)$p('id')]);
+        json_out(['ok' => true]);
+
+    case 'item_update':
+        $fields = [];
+        $vals = [];
+        foreach (['done', 'star'] as $k) {
+            if ($p($k) !== null) { $fields[] = "$k=?"; $vals[] = $p($k) ? 1 : 0; }
+        }
+        if ($p('note') !== null) { $fields[] = 'note=?'; $vals[] = (string)$p('note'); }
+        // Titel nur bei Einträgen ohne Noten änderbar (sonst gilt der Titel der Datei)
+        if ($p('title') !== null && trim((string)$p('title')) !== '') {
+            $fields[] = "title=case when uid like 'text:%' then ? else title end";
+            $vals[] = trim((string)$p('title'));
+        }
+        if ($fields) {
+            $vals[] = (int)$p('item');
+            $vals[] = ukey();
+            $U->prepare('update list_items set ' . implode(',', $fields) . ' where id=? and list_id in (select id from lists where user=?)')->execute($vals);
+        }
+        json_out(['ok' => true]);
+
+    // ----------------------------------------------------------- Freigaben
+    case 'share_create':
+        $kind = $p('kind') === 'list' ? 'list' : 'file';
+        $days = (int)$p('days', 30);
+        $ref = (string)$p('ref');
+        if ($kind === 'file') {
+            $f = get_file_by(null, $ref);
+            if (!$f) json_out(['error' => 'nicht gefunden'], 404);
+            $title = present($f)['title'];
+        } else {
+            $l = $U->prepare('select name from lists where id=? and user=?');
+            $l->execute([(int)$ref, ukey()]);
+            $title = $l->fetchColumn();
+            if ($title === false) json_out(['error' => 'Mappe fehlt'], 404);
+        }
+        $token = rtrim(strtr(base64_encode(random_bytes(12)), '+/', '-_'), '=');
+        $U->prepare("insert into shares(token, kind, ref, title, expires, user) values(?,?,?,?, case when ?>0 then datetime('now', ?) end, ?)")
+            ->execute([$token, $kind, $ref, $title, $days, "+$days days", ukey()]);
+        json_out(['token' => $token, 'url' => 'share.html?t=' . $token]);
+
+    case 'shares':
+        $q = $U->prepare('select * from shares where user=? order by created desc');
+        $q->execute([ukey()]);
+        json_out($q->fetchAll());
+
+    case 'share_delete':
+        $U->prepare('delete from shares where token=? and user=?')->execute([(string)$p('token'), ukey()]);
+        json_out(['ok' => true]);
+
+    default:
+        json_out(['error' => 'unbekannte Aktion'], 400);
+}
+
+// =============================================================== Funktionen
+
+/**
+ * Datei oder Stück in einem Heft finden.
+ * uid: "src/pfad.pdf" bzw. "src/pfad.pdf#12";  h: sha1 bzw. "sha1#12" (Stück ab Seite 12)
+ */
+function get_file_by($uid, $h): ?array
+{
+    $I = idx();
+    if ($uid && str_starts_with((string)$uid, 'up/')) return upload_by_id((int)substr((string)$uid, 3));
+    if ($uid) {
+        [$puid, $pg] = array_pad(explode('#', (string)$uid, 2), 2, null);
+        $q = $I->prepare('select * from files where uid=?');
+        $q->execute([$puid]);
+        if ($r = $q->fetch()) return $pg === null ? $r : find_part($r, (string)$pg);
+    }
+    if ($h) {
+        [$sha, $pg] = array_pad(explode('#', (string)$h, 2), 2, null);
+        $q = $I->prepare('select * from files where sha1=? and parent is null order by id limit 1');
+        $q->execute([$sha]);
+        if ($r = $q->fetch()) return $pg === null ? $r : find_part($r, (string)$pg);
+        if ($pg === null && ($u = upload_by_sha($sha))) return $u;
+    }
+    return null;
+}
+
+/** Stück eines Hefts, das auf Seite $pg beginnt (sonst das Stück, das diese Seite enthält). */
+function find_part(array $parent, string $suffix): ?array
+{
+    $parts = heft_parts($parent);
+    foreach ($parts as $x) if (($x['key'] ?? '') === $parent['sha1'] . '#' . $suffix) return $x;
+    $pg = (int)$suffix;
+    foreach ($parts as $x) if ((int)$x['page_from'] === $pg) return $x;
+    foreach ($parts as $x) if ((int)$x['page_from'] <= $pg && $pg <= (int)$x['page_to']) return $x;
+    return null;
+}
+
+/**
+ * Eingefügtes Inhaltsverzeichnis (z. B. aus einem Webshop) auswerten.
+ * Erkennt "Titel ..... 12", "Titel 12", "12 Titel", "7. Titel" (ohne Seite).
+ * Gedruckte Seitenzahlen werden über den Seitentext auf PDF-Seiten umgerechnet (Versatz).
+ */
+function toc_parse(array $f, string $text, $offset): array
+{
+    $n = (int)$f['pages'];
+    $lines = preg_split('/\R/u', $text);
+    $ents = [];
+    $nums = [];   // reine Zahlenzeilen (Seitenspalte, die beim Kopieren getrennt wurde)
+    foreach ($lines as $l) {
+        $l = trim(preg_replace('/\s+/u', ' ', $l));
+        if (preg_match('/^\d{1,4}$/', $l)) { $nums[] = (int)$l; continue; }
+        if ($l === '' || mb_strlen($l) < 3) continue;
+        $page = null;
+        $t = $l;
+        if (preg_match('/^(.*?\pL.*?)[\s.·…_\-–]*\s(\d{1,4})$/u', $l, $m)) {
+            $t = $m[1];
+            $page = (int)$m[2];
+        } elseif (preg_match('/^(\d{1,4})\s+(?!\d)(\pL.*)$/u', $l, $m)) {
+            $page = (int)$m[1];
+            $t = $m[2];
+        }
+        $t = trim(preg_replace('/^\d{1,3}[.)]\s*/u', '', $t), " .:·…_-–\t");
+        if ($t === '' || !preg_match('/\pL{2}/u', $t)) continue;
+        if (preg_match('/^(inhalt|inhaltsverzeichnis|seite|titel)$/iu', $t)) continue;
+        $ents[] = ['t' => $t, 'n' => $page];
+    }
+    // Titel ohne Seitenzahl + gleich viele Zahlenzeilen → der Reihe nach zuordnen
+    $nop = array_keys(array_filter($ents, fn($e) => $e['n'] === null));
+    if ($nop && count($nop) === count($nums)) {
+        foreach ($nop as $i => $k) $ents[$k]['n'] = $nums[$i];
+    }
+    // Seitentexte zum Abgleich
+    $pt = [];
+    $q = idx()->prepare('select page, text from pagetext where sha1=? order by page');
+    $q->execute([$f['sha1']]);
+    foreach ($q->fetchAll() as $r) $pt[(int)$r['page']] = $r['text'];
+    // Inhaltsseiten (enthalten viele der Titel) nicht als Fundstelle werten
+    $firstWords = array_filter(array_map(function ($e) {
+        $w = array_values(array_filter(explode(' ', norm($e['t'])), fn($x) => strlen($x) >= 4));
+        return $w[0] ?? null;
+    }, $ents));
+    foreach ($pt as $pg => $txt) {
+        $c = 0;
+        foreach ($firstWords as $w) if (str_contains($txt, $w)) $c++;
+        if ($c >= 4) unset($pt[$pg]);
+        else $pt[$pg] = mb_substr($txt, 0, 400);
+    }
+    $best = function (string $title) use ($pt): array {
+        $words = array_filter(explode(' ', norm($title)), fn($w) => strlen($w) >= 3);
+        if (!$words) return [0, 0.0];
+        $bp = 0;
+        $bs = 0.0;
+        $phrase = norm($title);
+        foreach ($pt as $pg => $txt) {
+            $hit = 0;
+            foreach ($words as $w) if (str_contains($txt, $w)) $hit++;
+            $s = $hit / count($words);
+            // ganzer Titel oben auf der Seite = sehr wahrscheinlich der Stückanfang
+            if (strlen($phrase) >= 5 && str_contains(substr($txt, 0, 120), $phrase)) $s += 0.5;
+            if ($s > $bs) { $bs = $s; $bp = $pg; }
+        }
+        return [$bp, $bs];
+    };
+    $diffs = [];
+    foreach ($ents as &$e) {
+        [$bp, $bs] = $best($e['t']);
+        $e['match'] = $bs >= 0.6 ? $bp : null;
+        if ($e['n'] !== null && $bs >= 0.75) $diffs[] = $bp - $e['n'];
+    }
+    unset($e);
+    if ($offset === null || $offset === '') {
+        $offset = 0;
+        if ($diffs) {
+            $c = array_count_values($diffs);
+            arsort($c);
+            $offset = (int)array_key_first($c);
+        }
+    }
+    $offset = (int)$offset;
+    $out = [];
+    foreach ($ents as $e) {
+        $p = $e['n'] !== null ? $e['n'] + $offset : $e['match'];
+        $out[] = ['t' => $e['t'], 'p' => ($p !== null && $p >= 1 && $p <= $n) ? $p : null, 'printed' => $e['n'], 'found' => $e['match']];
+    }
+    // Liste ganz ohne Seitenzahlen: der Reihe nach auf die erkannten Stückanfänge verteilen,
+    // wenn die Anzahl genau passt (zuverlässiger als einzelne Textfunde)
+    $noPrinted = !array_filter($out, fn($x) => $x['printed'] !== null);
+    if ($noPrinted && count($out) > 1) {
+        $sq = idx()->prepare('select page_from from files where parent=? order by page_from');
+        $sq->execute([$f['uid']]);
+        $starts = array_map('intval', $sq->fetchAll(PDO::FETCH_COLUMN));   // automatisch erkannte Anfänge
+        if (count($starts) !== count($out)) $starts = array_map(fn($x) => (int)$x['page_from'], heft_parts($f));
+        if (count($starts) === count($out)) foreach ($out as $i => &$x) $x['p'] = $starts[$i];
+        unset($x);
+    }
+    return ['entries' => $out, 'offset' => $offset, 'matched' => count($diffs), 'pages' => $n];
+}
+
+function search(callable $p): array
+{
+    $I = idx();
+    $U = udb();
+    $where = [];
+    $args = [];
+    $q = trim((string)$p('q', ''));
+    $scope = $p('in', 'all');
+    $rank = [];
+    $snips = [];
+    $useFts = false;
+
+    if ($q !== '') {
+        $terms = array_values(array_filter(explode(' ', norm($q))));
+        $fts = [];
+        foreach ($terms as $t) {
+            if (strlen($t) >= 3) {
+                $fts[] = ($scope === 'title' ? 'title : ' : '') . '"' . $t . '"';
+            } else {
+                $where[] = '(f.id in (select rowid from search where title like ?' . ($scope === 'title' ? '' : ' or path like ?') . '))';
+                $args[] = "%$t%";
+                if ($scope !== 'title') $args[] = "%$t%";
+            }
+        }
+        if ($fts) {
+            $useFts = true;
+            $m = $I->prepare("select rowid, bm25(search, 10.0, 2.0, 5.0, 1.0) r,
+                    snippet(search, 3, '«', '»', '…', 10) s, title like ? as intitle, title
+                    from search where search match ?");
+            $m->execute(['%' . $terms[0] . '%', implode(' AND ', $fts)]);
+            foreach ($m->fetchAll() as $r) {
+                // alle Suchwörter im Titel → immer vor Treffern nur im Text (z. B. Liederheft-Seite)
+                $nt = norm((string)$r['title']);
+                $allInTitle = !array_filter($terms, fn($t) => !str_contains($nt, $t));
+                $rank[(int)$r['rowid']] = (float)$r['r'] - ($allInTitle ? 100.0 : 0.0);
+                if (!$r['intitle'] && str_contains($r['s'], '«')) $snips[(int)$r['rowid']] = $r['s'];
+            }
+            if (!$rank && !user_tocs() && !upload_rows()) return ['total' => 0, 'items' => []];
+        }
+    }
+
+    $srcs = array_filter(explode(',', (string)$p('src', '')));
+    if ($srcs) {
+        // Kategorie = Quellordner, außer bei Einträgen mit eigener Kategorie-Korrektur (werden in PHP geprüft)
+        $ovu = cat_override_uids();
+        $srcKeys = srcs_for_cats($srcs) ?: $srcs;
+        $w = 'f.src in (' . implode(',', array_fill(0, count($srcKeys), '?')) . ')';
+        array_push($args, ...$srcKeys);
+        if ($ovu) {
+            $ph = implode(',', array_fill(0, count($ovu), '?'));
+            $w = "($w or f.uid in ($ph) or f.parent in ($ph))";
+            array_push($args, ...$ovu, ...$ovu);
+        }
+        $where[] = $w;
+    }
+    $folder = (string)$p('folder', '');
+    if ($folder !== '') {
+        $where[] = '(f.folder = ? or f.folder like ?)';
+        $args[] = $folder;
+        $args[] = $folder . '/%';
+    }
+    $kinds = array_filter(explode(',', (string)$p('kind', '')));
+    if ($kinds) {
+        $where[] = 'f.kind in (' . implode(',', array_fill(0, count($kinds), '?')) . ')';
+        array_push($args, ...$kinds);
+    }
+    $dances = array_filter(explode(',', (string)$p('dance', '')));
+    $tags = array_filter(explode(',', (string)$p('tag', '')));
+    $special = $p('special');
+    $pf = ['author' => (string)$p('author', ''), 'source' => (string)$p('psource', ''), 'rights' => (string)$p('rights', '')];
+    $pfOn = array_filter($pf, fn($x) => $x !== '');
+    if ($special === 'uploads') $where[] = '0';   // nur hochgeladene
+    // Stücke in Heften nur beim Suchen/Filtern zeigen, beim Durchblättern nur ganze Dateien
+    if ($special === 'hidden' && !is_owner()) $special = 'none';
+    $hiddenK = hidden_keys();
+    $includeParts = $q !== '' || $dances || $tags || $pfOn || $special === 'hidden' || in_array($special, ['stars', 'recent'], true);
+    // Stücke in Heften werden immer gelesen: beim Durchblättern nur für die Tanzart-Auswahl gezählt, nicht gezeigt
+    if ($hid = hidden_srcs()) {
+        $where[] = 'f.src not in (' . implode(',', array_fill(0, count($hid), '?')) . ')';
+        array_push($args, ...$hid);
+    }
+    $sql = 'select f.id, f.uid, f.src, f.label, f.relpath, f.folder, f.name, f.title, f.ext, f.kind, f.size, f.mtime,
+            f.sha1, f.pages, f.dance, f.tags, f.piece, f.thumb, f.dup, f.text_source, f.variant, f.instrument,
+            f.key, f.parent, f.page_from, f.page_to, f.part_src from files f'
+        . ($where ? ' where ' . implode(' and ', $where) : '');
+    $st = $I->prepare($sql);
+    $st->execute($args);
+
+    $stars = [];
+    foreach ($U->query('select sha1 from stars where user=' . $U->quote(ukey())) as $r) $stars[$r['sha1']] = 1;
+    $recent = [];
+    if ($special === 'recent') {
+        foreach ($U->query('select sha1, opened from recent where user=' . $U->quote(ukey()) . ' order by opened desc limit 100') as $r) $recent[$r['sha1']] = $r['opened'];
+    }
+    $pieceCount = [];
+    // Fassungen zählen – ohne Quellen, die auf diesem Server fehlen (z. B. Videos am Webspace)
+    $hidSql = hidden_srcs() ? ' where src not in (' . implode(',', array_map(fn($x) => $I->quote($x), hidden_srcs())) . ')' : '';
+    foreach ($I->query("select piece, count(distinct key) n from files$hidSql group by piece") as $r) $pieceCount[$r['piece']] = (int)$r['n'];
+    foreach (upload_rows() as $r) $pieceCount[piece_of($r)] = ($pieceCount[piece_of($r)] ?? 0) + 1;
+    // umgehängte Stücke: beim neuen Stück zählen, beim alten abziehen
+    $ovp = array_filter(overrides(), fn($o) => ($o['piece'] ?? '') !== '' && !str_starts_with((string)$o['uid'], 'up/'));
+    if ($ovp) {
+        $ph = implode(',', array_fill(0, count($ovp), '?'));
+        $oq = $I->prepare("select uid, piece from files where uid in ($ph)");
+        $oq->execute(array_keys($ovp));
+        $orig = array_column($oq->fetchAll(), 'piece', 'uid');
+        foreach ($ovp as $u => $o) {
+            if (($orig[$u] ?? null) === $o['piece']) continue;
+            $pieceCount[$o['piece']] = ($pieceCount[$o['piece']] ?? 0) + 1;
+            if (isset($orig[$u])) $pieceCount[$orig[$u]] = max(1, ($pieceCount[$orig[$u]] ?? 1) - 1);
+        }
+    }
+    $utocs = user_tocs();
+
+    $ovAll = overrides();
+    $bySha = [];   // Schlüssel: sha1 bzw. sha1#seite (exakte Kopien zusammenfassen)
+    $minr = (string)$p('minr', '');
+    $dfac = [];   // Tanzarten in der aktuellen Auswahl (ohne den Tanzart-Filter selbst) → nur passende anbieten
+    $add = function (array $f, float $rk, ?string $snip, bool $facetOnly = false) use (&$dfac, &$bySha, $stars, $recent, $special, $dances, $tags, $pieceCount, $srcs, $minr, $pfOn, $hiddenK) {
+        $key = $f['key'] ?? $f['sha1'];
+        // ausgeblendete nur in der Ansicht „Ausgeblendet“
+        if (isset($hiddenK[$key]) !== ($special === 'hidden')) return;
+        if ($special === 'stars' && !isset($stars[$key])) return;
+        if ($special === 'recent' && !isset($recent[$key])) return;
+        $item = present($f);
+        if ($srcs && !in_array($item['cat'], $srcs, true)) return;
+        if ($tags && !array_intersect($tags, $item['tags'])) return;
+        // Komponist, Quelle, Rechte ('offen' = ungeklärt)
+        foreach ($pfOn as $k => $want) if ($item[$k] !== ($want === 'offen' ? '' : $want)) return;
+        // Bewertungsfilter: „ab n Sternen“ (unbewertete bleiben sichtbar), „nur bewertete“
+        if ($minr === 'rated' && !$item['rating']) return;
+        if (is_numeric($minr) && $item['rating'] && $item['rating'] < (int)$minr) return;
+        if ($item['dance'] !== '') $dfac[$item['dance']][$key] = 1;
+        if ($facetOnly) return;
+        if ($dances && !in_array($item['dance'], $dances, true)) return;
+        if (isset($bySha[$key])) {
+            // exakte Kopie (z. B. in einer anderen Spielliste) → zusammenfassen
+            $bySha[$key]['also'][] = $f['folder'];
+            return;
+        }
+        $item['also'] = [];
+        $item['star'] = isset($stars[$key]);
+        $item['versions'] = max(0, ($pieceCount[$item['piece']] ?? 1) - 1);
+        $item['rank'] = $rk;
+        if ($snip) $item['snippet'] = $snip;
+        if ($special === 'recent') $item['opened'] = $recent[$key];
+        $bySha[$key] = $item;
+    };
+    foreach ($st->fetchAll() as $f) {
+        if ($useFts && !isset($rank[(int)$f['id']])) continue;
+        // geänderter Titel ersetzt den ursprünglichen (meist eine Korrektur): beim Suchen nur im Titel zählt der neue
+        if ($useFts && $scope === 'title' && ($ovT = norm((string)($ovAll[$f['uid']]['title'] ?? ''))) !== ''
+            && array_filter($terms, fn($t) => !str_contains($ovT, $t))) continue;
+        if ($f['parent'] && isset($utocs[$f['sha1']])) continue;   // eigenes Inhaltsverzeichnis ersetzt das automatische
+        $add($f, $rank[(int)$f['id']] ?? 0, $snips[(int)$f['id']] ?? null, !$includeParts && $f['parent']);
+    }
+    // Im Browser hochgeladene Dateien
+    {
+        $uterms = $q !== '' ? array_values(array_filter(explode(' ', norm($q)))) : [];
+        foreach (upload_matches($uterms, (string)$scope) as [$r, $rk]) {
+            if ($folder !== '' && $r['folder'] !== $folder && !str_starts_with($r['folder'], $folder . '/')) continue;
+            if ($kinds && !in_array($r['kind'], $kinds, true)) continue;
+            $add($r, $rk, null);
+        }
+    }
+    // Treffer beim Komponisten/Autor (nicht bei der Quelle)
+    if ($q !== '' && $scope !== 'text') {
+        $at = array_values(array_filter(explode(' ', norm($q))));
+        $hid = hidden_srcs();
+        foreach (pinfo() as $u => $r) {
+            if ($r['author'] === '' || array_filter($at, fn($t) => !str_contains(norm($r['author']), $t))) continue;
+            $f = get_file_by((string)$u, null);
+            if (!$f || isset($bySha[$f['key'] ?? $f['sha1']]) || in_array($f['src'], $hid, true)) continue;
+            if ($folder !== '' && $f['folder'] !== $folder && !str_starts_with($f['folder'], $folder . '/')) continue;
+            if ($kinds && !in_array($f['kind'], $kinds, true)) continue;
+            $add($f, -60.0, null);
+        }
+    }
+    // selbst geänderte Titel (z. B. Suchbegriff „Holzhauer“ ergänzt) – der Suchindex kennt nur den ursprünglichen Titel
+    if ($q !== '') {
+        $ot = array_values(array_filter(explode(' ', norm($q))));
+        $hid = hidden_srcs();
+        foreach (overrides() as $u => $o) {
+            $nt = norm((string)($o['title'] ?? ''));
+            if ($nt === '' || array_filter($ot, fn($t) => !str_contains($nt, $t))) continue;
+            $f = get_file_by((string)$u, null);
+            if (!$f || in_array($f['src'], $hid, true)) continue;
+            $k = $f['key'] ?? $f['sha1'];
+            if (isset($bySha[$k])) { $bySha[$k]['rank'] = min($bySha[$k]['rank'], -120.0); unset($bySha[$k]['snippet']); continue; }
+            if ($folder !== '' && $f['folder'] !== $folder && !str_starts_with($f['folder'], $folder . '/')) continue;
+            if ($kinds && !in_array($f['kind'], $kinds, true)) continue;
+            $add($f, -120.0, null);
+        }
+    }
+    // Gelöschte Dubletten: Original auch im früheren Ordner und unter dem früheren Namen zeigen
+    $mg = merged();
+    if ($mg && ($folder !== '' || $q !== '')) {
+        $qt = $q !== '' ? array_values(array_filter(explode(' ', norm($q)))) : [];
+        $inF = fn(string $fo) => $folder === '' || $fo === $folder || str_starts_with($fo, $folder . '/');
+        $cand = [];
+        foreach ($mg as $sha => $lst) {
+            foreach ($lst as [$fo, $nm]) {
+                $nameHit = $qt && !array_filter($qt, fn($t) => !str_contains(norm($nm), $t));
+                if (($folder !== '' && $inF($fo)) || $nameHit) $cand[$sha] = ($cand[$sha] ?? false) || $nameHit;
+            }
+        }
+        if ($cand) {
+            $ph = implode(',', array_fill(0, count($cand), '?'));
+            $cq = $I->prepare("select * from files where parent is null and sha1 in ($ph)");
+            $cq->execute(array_keys($cand));
+            foreach ($cq->fetchAll() as $f) {
+                if (isset($bySha[$f['sha1']])) continue;
+                if ($kinds && !in_array($f['kind'], $kinds, true)) continue;
+                $virtFolder = (bool)array_filter($mg[$f['sha1']], fn($x) => $inF($x[0]));
+                $okFolder = $folder === '' || $inF($f['folder']) || $virtFolder;
+                $okQ = $q === '' || isset($rank[(int)$f['id']]) || $cand[$f['sha1']];
+                if (!$okFolder || !$okQ) continue;
+                $add($f, $rank[(int)$f['id']] ?? -5.0, null);
+            }
+        }
+    }
+
+    // Stücke aus eigenen Inhaltsverzeichnissen
+    if ($utocs) {
+        $terms = $q !== '' ? array_values(array_filter(explode(' ', norm($q)))) : [];
+        $ph = implode(',', array_fill(0, count($utocs), '?'));
+        $pq = $I->prepare("select * from files where parent is null and sha1 in ($ph)");
+        $pq->execute(array_keys($utocs));
+        $ptq = $I->prepare('select page, text from pagetext where sha1=?');
+        foreach ($pq->fetchAll() as $parent) {
+            if ($srcs && !in_array(item_cat($parent), $srcs, true)) continue;
+            if ($folder !== '' && $parent['folder'] !== $folder && !str_starts_with($parent['folder'], $folder . '/')) continue;
+            if ($kinds && !in_array($parent['kind'], $kinds, true)) continue;
+            $ptxt = null;
+            foreach (user_parts($parent) as $part) {
+                $nt = norm($part['title']);
+                $rk = 0.0;
+                if ($terms) {
+                    $inTitle = !array_filter($terms, fn($t) => !str_contains($nt, $t));
+                    $ok = $inTitle;
+                    if (!$ok && $scope !== 'title') {
+                        if ($ptxt === null) {
+                            $ptq->execute([$parent['sha1']]);
+                            $ptxt = array_column($ptq->fetchAll(), 'text', 'page');
+                        }
+                        $body = $nt . ' ' . norm($parent['folder']);
+                        for ($i = (int)$part['page_from']; $i <= (int)$part['page_to']; $i++) $body .= ' ' . ($ptxt[$i] ?? '');
+                        $ok = !array_filter($terms, fn($t) => !str_contains($body, $t));
+                    }
+                    if (!$ok) continue;
+                    $rk = $inTitle ? -150.0 : -1.0;
+                }
+                $add($part, $rk, null, !$includeParts);
+            }
+        }
+    }
+    // Lernvideos: Varianten eines Stücks (langsam, Ü-Tempo, 1. Teil …) im selben Ordner zu einer Zeile zusammenfassen
+    $items = [];
+    $groups = [];
+    $vrank = fn($it) => $it['variant'] === '' ? 0 : (str_contains($it['variant'], 'Original') ? 1 : 2);
+    foreach ($bySha as $it) {
+        if ($it['kind'] !== 'video' && $it['kind'] !== 'audio') {
+            $items[] = $it;
+            continue;
+        }
+        $g = $it['folder'] . '|' . $it['piece'];
+        if (!isset($groups[$g])) {
+            $groups[$g] = count($items);
+            $it['variants'] = [$it];
+            $items[] = $it;
+            continue;
+        }
+        $head = &$items[$groups[$g]];
+        $head['variants'][] = $it;
+        if ($vrank($it) < $vrank($head)) {   // „Original“/ohne Zusatz als Hauptzeile
+            $vars = $head['variants'];
+            $rk = min($head['rank'], $it['rank']);
+            $head = $it;
+            $head['variants'] = $vars;
+            $head['rank'] = $rk;
+        }
+        unset($head);
+    }
+    foreach ($items as &$it) {
+        if (isset($it['variants'])) {
+            usort($it['variants'], fn($a, $b) => $vrank($a) <=> $vrank($b) ?: strnatcasecmp($a['variant'], $b['variant']));
+            if (count($it['variants']) < 2) unset($it['variants']);
+            else foreach ($it['variants'] as &$v) unset($v['variants']);
+            unset($v);
+        }
+    }
+    unset($it);
+
+    $sort = (string)$p('sort', 'title') ?: 'title';
+    // norm() je Text nur einmal berechnen (usort vergleicht n·log n mal)
+    $nc = [];
+    $coll = function ($a, $b) use (&$nc) {
+        return strnatcasecmp($nc[$a] ??= norm((string)$a), $nc[$b] ??= norm((string)$b));
+    };
+    usort($items, match ($sort) {
+        // Suchwort im Titel zuerst; darin 4- und 5-Sterne-Fassungen ganz oben (5 vor 4), dann wie gefunden
+        'rank' => fn($a, $b) => ($a['rank'] > -90) <=> ($b['rank'] > -90)
+            ?: ($a['rank'] <= -90 ? (($b['rating'] >= 4 ? $b['rating'] : 0) <=> ($a['rating'] >= 4 ? $a['rating'] : 0)) : 0)
+            ?: $a['rank'] <=> $b['rank'] ?: $coll($a['title'], $b['title']),
+        'folder' => fn($a, $b) => $coll($a['folder'], $b['folder']) ?: $coll($a['title'], $b['title']),
+        'new' => fn($a, $b) => $b['mtime'] <=> $a['mtime'],
+        'dance' => fn($a, $b) => $coll($a['dance'] ?: 'zzz', $b['dance'] ?: 'zzz') ?: $coll($a['title'], $b['title']),
+        'rating' => fn($a, $b) => $b['rating'] <=> $a['rating'] ?: $coll($a['title'], $b['title']),
+        'opened' => fn($a, $b) => strcmp($b['opened'] ?? '', $a['opened'] ?? ''),
+        default => fn($a, $b) => $coll($a['title'], $b['title']),
+    });
+    $total = count($items);
+    $off = max(0, (int)$p('offset', 0));
+    $lim = min(2000, max(1, (int)$p('limit', 200)));
+    $page = array_slice($items, $off, $lim);
+    // Treffer im Text eines Hefts: Seite merken, damit „Öffnen“ gleich dort aufschlägt
+    if ($q !== '') {
+        $terms = array_values(array_filter(explode(' ', norm($q)), fn($t) => strlen($t) >= 3));
+        usort($terms, fn($a, $b) => strlen($b) <=> strlen($a));
+        if ($terms) {
+            $pq = $I->prepare('select page, text from pagetext where sha1=? order by page');
+            foreach ($page as &$it) {
+                if (!empty($it['from']) || ($it['pages'] ?? 1) < 3 || ($it['kind'] ?? '') !== 'pdf') continue;
+                if (!array_filter($terms, fn($t) => !str_contains(norm($it['title']), $t)) ) continue;   // Titel passt: kein Sprung
+                // 1. Stück im Inhaltsverzeichnis des Hefts mit passendem Titel → dessen Seite
+                $hf = get_file_by($it['uid'], null);
+                if ($hf) foreach (heft_parts($hf) as $pt) {
+                    $pn = norm((string)$pt['title']);
+                    if (!array_filter($terms, fn($t) => !str_contains($pn, $t))) { $it['hitpage'] = (int)$pt['page_from']; break; }
+                }
+                if (!empty($it['hitpage'])) continue;
+                // 2. sonst die erste Seite mit dem Text – Inhaltsverzeichnis- und Werbeseiten überspringen
+                $pq->execute([$it['sha1']]);
+                $fallback = null;
+                $adOnly = false;
+                foreach ($pq->fetchAll() as $r) {
+                    $nt = norm((string)$r['text']);
+                    if (array_filter($terms, fn($t) => !str_contains($nt, $t))) continue;
+                    if (is_ad_page($nt)) { $adOnly = true; continue; }
+                    $isToc = str_contains($nt, 'inhalt') || preg_match_all('/\b\d{1,3}\b/', $nt) > 25;
+                    if ($isToc) { $fallback ??= (int)$r['page']; continue; }
+                    $it['hitpage'] = (int)$r['page'];
+                    $adOnly = false;
+                    break;
+                }
+                if (empty($it['hitpage']) && $fallback) { $it['hitpage'] = $fallback; $adOnly = false; }
+                // nur auf Werbeseiten gefunden (Titel/Ordner passen nicht): Treffer verwerfen
+                if ($adOnly && empty($it['hitpage'])) {
+                    $hay = norm($it['title'] . ' ' . ($it['name'] ?? '') . ' ' . ($it['folder'] ?? '') . ' ' . implode(' ', $it['tags'] ?? []));
+                    if (array_filter($terms, fn($t) => !str_contains($hay, $t))) $it['drop'] = true;
+                }
+            }
+            unset($it);
+            $n0 = count($page);
+            $page = array_values(array_filter($page, fn($x) => empty($x['drop'])));
+            $total -= $n0 - count($page);
+        }
+    }
+    return ['total' => $total, 'items' => $page, 'dances' => array_map('count', $dfac)];
+}
+
+/** Mappen der anderen Benutzer (nur mit Recht „Mappen der anderen sehen“) */
+function others_lists(): array
+{
+    if (!user_can('see_all')) return [];
+    $q = udb()->prepare('select l.id, l.name, l.user, count(i.id) n from lists l left join list_items i on i.list_id=l.id
+        where l.user != ? group by l.id order by l.user, l.pos, l.id');
+    $q->execute([ukey()]);
+    $owner = owner_user();
+    return array_map(fn($r) => $r + ['owner' => $r['user'] === '' ? $owner : $r['user']], $q->fetchAll());
+}
+
+/** Werbeseite eines Notenhefts (Verlagsprogramm, Bestellhinweise) – Treffer dort zählen nicht */
+function is_ad_page(string $nt): bool
+{
+    static $marks = ['weitere notenausgaben', 'weitere ausgaben', 'notenausgaben fur', 'bestellnummer', 'bestell nr', 'best nr',
+        'im fachhandel', 'erhaltlich bei', 'erhaltlich im', 'unser programm', 'verlagsprogramm', 'isbn', 'gesamtverzeichnis'];
+    foreach ($marks as $m) if (str_contains($nt, $m)) return true;
+    return false;
+}
+
+function lists_overview(): array
+{
+    $q = udb()->prepare('select l.id, l.name, l.pos, count(i.id) n, sum(i.done) done
+        from lists l left join list_items i on i.list_id=l.id where l.user=? group by l.id order by l.pos, l.id');
+    $q->execute([ukey()]);
+    return $q->fetchAll();
+}
+
+function list_add(int $id, array $uids): int
+{
+    $U = udb();
+    $I = idx();
+    $pos = (int)$U->query("select coalesce(max(pos),0) from list_items where list_id=$id")->fetchColumn();
+    $exists = $U->prepare('select 1 from list_items where list_id=? and sha1=?');
+    $ins = $U->prepare('insert into list_items(list_id, uid, sha1, title, pos) values(?,?,?,?,?)');
+    $n = 0;
+    $U->beginTransaction();
+    foreach ($uids as $uid) {
+        $f = get_file_by($uid, null);
+        if (!$f) continue;
+        $key = $f['key'] ?? $f['sha1'];
+        $exists->execute([$id, $key]);
+        if ($exists->fetchColumn()) continue;
+        $ins->execute([$id, $f['uid'], $key, present($f)['title'], ++$pos]);
+        $n++;
+    }
+    $U->exec("update lists set updated=datetime('now') where id=$id");
+    $U->commit();
+    return $n;
+}
+
+function list_items(int $id): array
+{
+    $U = udb();
+    $I = idx();
+    $l = $U->prepare('select * from lists where id=?');
+    $l->execute([$id]);
+    $list = $l->fetch();
+    if (!$list) json_out(['error' => 'Mappe fehlt'], 404);
+    $it = $U->prepare('select * from list_items where list_id=? order by pos, id');
+    $it->execute([$id]);
+    $items = [];
+    foreach ($it->fetchAll() as $row) {
+        if (str_starts_with((string)$row['uid'], 'text:')) {
+            $items[] = ['title' => $row['title'], 'uid' => $row['uid'], 'sha1' => $row['uid'], 'key' => $row['uid'],
+                'kind' => 'text', 'textonly' => true, 'label' => 'ohne Noten', 'cat' => 'text', 'url' => null, 'thumb' => null,
+                'dance' => find_dance(norm((string)$row['title'])), 'tags' => [], 'folder' => '',
+                'item' => (int)$row['id'], 'done' => (bool)$row['done'], 'star' => (bool)$row['star'], 'note' => $row['note']];
+            continue;
+        }
+        $f = get_file_by($row['uid'], null);
+        if (!$f && $row['sha1']) {   // Datei verschoben/umbenannt → über Inhalt wiederfinden
+            $f = get_file_by(null, $row['sha1']);
+            if ($f) $U->prepare('update list_items set uid=? where id=?')->execute([$f['uid'], $row['id']]);
+        }
+        $base = $f ? present($f) : ['title' => $row['title'], 'missing' => true, 'uid' => $row['uid'], 'sha1' => $row['sha1']];
+        $items[] = array_merge($base, [
+            'item' => (int)$row['id'], 'done' => (bool)$row['done'], 'star' => (bool)$row['star'], 'note' => $row['note'],
+        ]);
+    }
+    return ['list' => $list, 'items' => $items];
+}
+
+function share_view(string $token): array
+{
+    $s = udb()->prepare("select * from shares where token=? and (expires is null or expires > datetime('now'))");
+    $s->execute([$token]);
+    $sh = $s->fetch();
+    if (!$sh) json_out(['error' => 'Diese Freigabe ist abgelaufen oder existiert nicht.'], 404);
+    udb()->prepare('update shares set hits=hits+1 where token=?')->execute([$token]);
+    $tk = rawurlencode($token);
+    $fileOut = fn(array $f) => [
+        'title' => $f['title'], 'name' => $f['name'], 'kind' => $f['kind'], 'pages' => $f['pages'], 'ext' => $f['ext'],
+        'label' => $f['label'], 'sha1' => $f['sha1'], 'key' => $f['key'], 'instrument' => $f['instrument'], 'cat' => $f['cat'],
+        'url' => $f['url'] ? $f['url'] . '&t=' . $tk : null,
+        'heft' => $f['heft'] ?? null, 'from' => $f['from'] ?? null, 'to' => $f['to'] ?? null,
+        'thumb' => $f['thumb'] ? $f['thumb'] . '&t=' . $tk : null,
+    ];
+    $items = [];
+    if ($sh['kind'] === 'file') {
+        $f = get_file_by(null, $sh['ref']);
+        if ($f) { $pf = present($f); $items[] = ['title' => $pf['title'], 'dance' => $pf['dance'], 'voices' => [$fileOut($pf)]]; }
+    } else {
+        // Mappe: je Stück alle Stimmen (Instrumente), damit jeder Mitspieler seine sieht
+        foreach (list_items((int)$sh['ref'])['items'] as $it) {
+            if (!empty($it['missing'])) continue;
+            if (!empty($it['textonly'])) {
+                $items[] = ['title' => $it['title'], 'dance' => $it['dance'], 'note' => $it['note'] ?? '', 'voices' => [], 'textonly' => true];
+                continue;
+            }
+            $voices = [$fileOut($it)];
+            foreach (piece_voices($it['piece']) as $v) {
+                if (!$v['url'] || $v['key'] === $it['key'] || in_array($v['kind'], ['video', 'audio'], true)) continue;
+                $voices[] = $fileOut($v);
+            }
+            $items[] = ['title' => $it['title'], 'dance' => $it['dance'], 'note' => $it['note'] ?? '', 'voices' => $voices];
+        }
+    }
+    $inst = [];
+    foreach ($items as $it) foreach ($it['voices'] as $v) $inst[$v['instrument'] ?: ''] = 1;
+    return ['title' => $sh['title'], 'kind' => $sh['kind'], 'expires' => $sh['expires'], 'items' => $items,
+        'instruments' => array_values(array_filter(array_keys($inst), fn($x) => $x !== ''))];
+}
+
+/** Korrektur speichern, ohne andere Felder derselben Zeile zu verlieren */
+function set_override(array $f, array $fields): void
+{
+    $U = udb();
+    $q = $U->prepare('select * from overrides where uid=?');
+    $q->execute([$f['uid']]);
+    $row = array_merge(['title' => '', 'dance' => '', 'tags' => '', 'cat' => null, 'instrument' => null, 'piece' => null], $q->fetch() ?: [], $fields);
+    $U->prepare('insert or replace into overrides(uid, sha1, title, dance, tags, cat, instrument, piece) values(?,?,?,?,?,?,?,?)')
+        ->execute([$f['uid'], $f['key'] ?? $f['sha1'], $row['title'], $row['dance'], $row['tags'], $row['cat'], $row['instrument'], $row['piece']]);
+}
+
+function set_piece(array $f, string $piece): void
+{
+    if ($f['src'] === 'up') udb()->prepare('update uploads set piece=? where id=?')->execute([$piece, $f['upload_id']]);
+    else set_override($f, ['piece' => $piece]);
+}
+
+/** maximale Upload-Größe in Bytes laut PHP-Einstellungen */
+function upload_limit(): int
+{
+    $b = function (string $v): int {
+        $v = trim($v);
+        $n = (int)$v;
+        return match (strtolower(substr($v, -1))) { 'g' => $n << 30, 'm' => $n << 20, 'k' => $n << 10, default => $n };
+    };
+    return min($b(ini_get('upload_max_filesize') ?: '2M'), $b(ini_get('post_max_size') ?: '8M'));
+}
+
+/**
+ * Hochladen (multipart): file = Datei (PDF/Bild/Audio/Video), thumb = Vorschaubild (JPEG, im Browser erzeugt),
+ * meta = JSON {title, cat, instrument, dance, tags, text, pages, piece_uid, list_id, name}
+ */
+function handle_upload(): array
+{
+    $U = udb();
+    $meta = json_decode((string)($_POST['meta'] ?? '{}'), true) ?: [];
+    $fl = $_FILES['file'] ?? null;
+    if (!$fl || ($fl['error'] ?? 1) !== UPLOAD_ERR_OK) {
+        $err = $fl['error'] ?? -1;
+        json_out(['error' => in_array($err, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)
+            ? 'Datei zu groß (höchstens ' . round(upload_limit() / 1048576) . ' MB)' : 'Keine Datei empfangen (Fehler ' . $err . ')'], 400);
+    }
+    $kinds = ['.pdf' => 'pdf', '.jpg' => 'image', '.png' => 'image', '.webp' => 'image', '.gif' => 'image',
+        '.mp3' => 'audio', '.m4a' => 'audio', '.wav' => 'audio', '.ogg' => 'audio'];   // keine Videos (zu groß für Webspace)
+    $name = basename(str_replace('\\', '/', (string)($meta['name'] ?? $fl['name'])));
+    $ext = strtolower('.' . pathinfo($name, PATHINFO_EXTENSION));
+    if ($ext === '.jpeg') $ext = '.jpg';
+    if (!isset($kinds[$ext])) json_out(['error' => 'Dateityp ' . $ext . ' wird nicht unterstützt (PDF, Bild, Audio – keine Videos)'], 400);
+    $kind = $kinds[$ext];
+    // Inhalt prüfen, nicht nur die Endung
+    $head = (string)file_get_contents($fl['tmp_name'], false, null, 0, 16);
+    if ($kind === 'pdf' && !str_starts_with($head, '%PDF')) json_out(['error' => 'Das ist keine gültige PDF-Datei'], 400);
+    if ($kind === 'image' && @getimagesize($fl['tmp_name']) === false) json_out(['error' => 'Das Bild ist nicht lesbar'], 400);
+    $sha = sha1_file($fl['tmp_name']);
+
+    $title = trim((string)($meta['title'] ?? '')) ?: make_heft_title($name);
+    $target = !empty($meta['piece_uid']) ? get_file_by((string)$meta['piece_uid'], null) : null;
+    $piece = $target ? piece_of($target) : piece_key($title);
+
+    // gleicher Inhalt schon vorhanden? Dann nicht doppelt speichern
+    $exists = get_file_by(null, $sha);
+    $linked = false;
+    if ($exists) {
+        if ($target) set_piece($exists, $piece);
+        $uid = $exists['uid'];
+        // schon vorhanden: zusätzlich im gewählten Ordner zeigen (Verknüpfung wie bei gelöschten Dubletten)
+        $folder = clean_folder((string)($meta['folder'] ?? ''));
+        if ($folder !== '' && ($exists['folder'] ?? '') !== $folder) {
+            if (($exists['src'] ?? '') === 'up' && in_array($exists['folder'], ['', 'Hochgeladen'], true)) {
+                $U->prepare('update uploads set folder=? where id=?')->execute([$folder, $exists['upload_id']]);
+            } elseif (empty($exists['parent'])) {
+                $U->prepare('insert or ignore into merged(sha1, keeper_uid, removed_uid, removed_folder, removed_name, at)
+                    values(?,?,?,?,?,current_timestamp)')->execute([$sha, $uid, 'link/' . $folder . '/' . $name, $folder, $name]);
+            }
+            $linked = true;
+        }
+    } else {
+        $dir = upload_dir() . '/' . substr($sha, 0, 2);
+        if (!is_dir($dir) && !@mkdir($dir, 0775, true)) json_out(['error' => 'Upload-Ordner kann nicht angelegt werden'], 500);
+        if (!move_uploaded_file($fl['tmp_name'], "$dir/$sha$ext")) json_out(['error' => 'Datei konnte nicht gespeichert werden'], 500);
+        $th = $_FILES['thumb'] ?? null;
+        if ($th && ($th['error'] ?? 1) === UPLOAD_ERR_OK && @getimagesize($th['tmp_name'])) {
+            @mkdir(upload_dir() . '/thumbs', 0775, true);
+            move_uploaded_file($th['tmp_name'], upload_dir() . "/thumbs/$sha.jpg");
+        }
+        $cat = (string)($meta['cat'] ?? '');
+        $dance = trim((string)($meta['dance'] ?? ''));
+        $tags = implode('|', array_filter(array_map('trim', explode(',', (string)($meta['tags'] ?? '')))));
+        if ($dance === '') $dance = find_dance(norm($title));
+        // virtueller Ordner: erste Ebene = Kategorie
+        $folder = clean_folder((string)($meta['folder'] ?? ''));
+        if ($folder !== '') $cat = explode('/', $folder)[0];
+        $U->prepare('insert into uploads(sha1, name, ext, kind, size, pages, title, dance, tags, instrument, cat, piece, text, folder, user)
+            values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([
+            $sha, $name, $ext, $kind, filesize("$dir/$sha$ext"), max(1, (int)($meta['pages'] ?? 1)), $title, $dance, $tags,
+            trim((string)($meta['instrument'] ?? '')), $cat !== '' ? $cat : 'noten', $piece,
+            mb_substr((string)($meta['text'] ?? ''), 0, 20000), $folder, ukey(),
+        ]);
+        $uid = 'up/' . $U->lastInsertId();
+        upload_rows(true);
+    }
+    $pv = array_intersect_key($meta, ['author' => 1, 'source' => 1, 'rights' => 1]);
+    if ($pv && ($uf = get_file_by($uid, null))) pinfo_save($uf, $pv);
+    $added = 0;
+    if (!empty($meta['list_id'])) own_list((int)$meta['list_id']);
+    if (!empty($meta['list_id'])) $added = list_add((int)$meta['list_id'], [$uid]);
+    $f = get_file_by($uid, null);
+    return ['ok' => true, 'exists' => (bool)$exists, 'linked' => $linked, 'item' => present($f), 'added' => $added];
+}
+
+/** Häufigkeit der Angaben (Komponist, Quelle, Rechte) für die Filter */
+function pinfo_counts(string $k): array
+{
+    $m = [];
+    foreach (pinfo() as $r) if (($r[$k] ?? '') !== '') $m[$r[$k]] = ($m[$r[$k]] ?? 0) + 1;
+    ksort($m, SORT_NATURAL | SORT_FLAG_CASE);
+    return $m;
+}

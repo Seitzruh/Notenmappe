@@ -1,0 +1,18 @@
+{
+  "_hinweis": "Vorlage. 'Einrichten.bat' erzeugt config.json automatisch. key = kurzer interner Name (a-z, 0-9; nicht 'up'), label = Name in der App (Hauptordner = Filter), path = Ordner am PC, copy = true: wird kopiert und hochgeladen, false: nur am PC (z. B. Videos). instrument = Vorgabe für alle Stücke, instrument_rules = je Unterordner, exclude = Unterordner auslassen.",
+  "sources": [
+    {"key": "griffschrift", "label": "Griffschrift", "path": "C:\Users\ich\OneDrive\Noten\Griffschrift", "copy": true,
+     "instrument": "Steirische"},
+    {"key": "noten", "label": "Noten", "path": "C:\Users\ich\OneDrive\Noten\Noten", "copy": true,
+     "instrument_rules": {"Gitarre": "Gitarre"}},
+    {"key": "texte", "label": "Liedtext", "path": "C:\Users\ich\OneDrive\Noten\Liedtexte", "copy": true,
+     "instrument": "Gesang", "exclude": ["Entwürfe"]},
+    {"key": "videos", "label": "Lernvideo", "path": "C:\Users\ich\Videos\Lernvideos", "copy": false}
+  ],
+  "library": "../data/files",
+  "thumbs": "../data/thumbs",
+  "cache": "../data/cache.db",
+  "db": "../data/index.db",
+  "ocr": true,
+  "ocr_max_pages": 3
+}

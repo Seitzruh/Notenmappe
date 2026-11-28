@@ -1,0 +1,23 @@
+# Notenmappe – Schutz für den Webspace (Apache)
+Options -Indexes
+<FilesMatch "^(config|config\.sample|lib|stimmen)\.php$">
+  Require all denied
+</FilesMatch>
+<FilesMatch "\.(db|db-wal|db-shm|log|json)$">
+  Require all denied
+</FilesMatch>
+<Files "manifest.webmanifest">
+  Require all granted
+</Files>
+AddType application/manifest+json .webmanifest
+AddType text/javascript .mjs
+AddType application/wasm .wasm
+<IfModule mod_headers.c>
+  <Files "sw.js">
+    Header set Cache-Control "no-cache"
+  </Files>
+  # App-Dateien immer frisch prüfen (sonst laufen nach Updates alte und neue Teile gemischt)
+  <FilesMatch "^(index|share)\.html$|^(app|viewer|upload|install)\.js$|\.css$|^manifest\.webmanifest$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>

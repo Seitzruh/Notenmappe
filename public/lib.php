@@ -1,0 +1,613 @@
+<?php
+declare(strict_types=1);
+
+function cfg(?string $key = null)
+{
+    static $c = null;
+    if ($c === null) {
+        $f = getenv('NM_CONFIG') ?: __DIR__ . '/config.php';   // NM_CONFIG: andere Konfiguration (z. B. zum Testen)
+        if (!is_file($f)) {
+            http_response_code(500);
+            exit('config.php fehlt – bitte config.sample.php kopieren und anpassen.');
+        }
+        $c = require $f;
+    }
+    return $key === null ? $c : ($c[$key] ?? null);
+}
+
+function idx(): PDO
+{
+    static $db = null;
+    if ($db === null) {
+        $path = cfg('index_db');
+        if (!is_file($path)) {
+            // neue Installation: ohne Index-Skript starten (Noten werden im Browser hochgeladen)
+            try { create_empty_index($path); } catch (Throwable $e) {
+                json_out(['error' => 'Index fehlt und kann nicht angelegt werden: ' . $e->getMessage()], 503);
+            }
+        }
+        $db = new PDO('sqlite:' . $path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+    }
+    return $db;
+}
+
+/** Leerer Index für neue Installationen ohne Index-Skript (nur Hochladen im Browser) */
+function create_empty_index(string $path): void
+{
+    @mkdir(dirname($path), 0775, true);
+    $db = new PDO('sqlite:' . $path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $db->exec("
+    create table if not exists files(id integer primary key, uid text unique, src text, label text, relpath text,
+        folder text, name text, title text, ext text, kind text, size int, mtime int, sha1 text,
+        pages int, width int, height int, meta_title text, meta_author text, meta_subject text,
+        meta_keywords text, text text, text_source text, dance text, tags text, piece text,
+        thumb int, dup int, copy int, variant text, instrument text,
+        key text, parent text, page_from int, page_to int, part_src text, cat text);
+    create index if not exists files_sha1 on files(sha1);
+    create index if not exists files_piece on files(piece);
+    create index if not exists files_parent on files(parent);
+    create table if not exists folders(path text primary key, src text, name text, parent text, depth int, n int);
+    create table if not exists pieces(key text primary key, title text, n int, kinds text);
+    create table if not exists pagetext(sha1 text, page int, text text, head text, primary key(sha1, page));
+    create table if not exists meta(key text primary key, value text);
+    create virtual table if not exists search using fts5(title, path, meta, body, tokenize='trigram');
+    insert or ignore into meta values('sources', '[]');
+    ");
+}
+
+function udb(): PDO
+{
+    static $db = null;
+    if ($db === null) {
+        $path = cfg('user_db');
+        $db = new PDO('sqlite:' . $path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+        $db->exec('PRAGMA journal_mode=WAL');
+        $db->exec("
+        create table if not exists lists(id integer primary key, name text not null, pos int default 0,
+            created text default current_timestamp, updated text default current_timestamp);
+        create table if not exists list_items(id integer primary key, list_id int not null, uid text not null,
+            sha1 text, title text, pos int default 0, star int default 0, done int default 0, note text default '',
+            added text default current_timestamp);
+        create index if not exists li_list on list_items(list_id, pos);
+        create table if not exists stars(uid text primary key, sha1 text, added text default current_timestamp);
+        create table if not exists recent(uid text primary key, sha1 text, opened text);
+        create table if not exists shares(token text primary key, kind text, ref text, title text,
+            created text default current_timestamp, expires text, hits int default 0);
+        create table if not exists overrides(uid text primary key, sha1 text, title text, dance text, tags text);
+        create table if not exists tocs(sha1 text primary key, entries text, offset int default 0,
+            updated text default current_timestamp);
+        create table if not exists merged(sha1 text, keeper_uid text, removed_uid text primary key,
+            removed_folder text, removed_name text, at text);
+        ");
+        // Kategorie-Korrektur (z. B. Heft liegt im Ordner Liedtexte, gehört aber zur Griffschrift)
+        $cols = array_column($db->query('pragma table_info(overrides)')->fetchAll(), 'name');
+        if (!in_array('cat', $cols, true)) $db->exec('alter table overrides add column cat text');
+        // Instrument (Stimme) und Stück-Zuordnung (Stimmen eines Stücks verknüpfen)
+        if (!in_array('instrument', $cols, true)) $db->exec('alter table overrides add column instrument text');
+        if (!in_array('piece', $cols, true)) $db->exec('alter table overrides add column piece text');
+        // im Browser hochgeladene Dateien (Datei liegt in upload_dir()/xx/sha1.ext)
+        $db->exec("create table if not exists uploads(id integer primary key, sha1 text unique, name text, ext text,
+            kind text, size int, pages int, title text, dance text default '', tags text default '', instrument text default '',
+            cat text, piece text, text text default '', created text default current_timestamp)");
+        // virtueller Ordner je Upload ("gs/Weihnachtslieder") und leer angelegte Ordner
+        $ucols = array_column($db->query('pragma table_info(uploads)')->fetchAll(), 'name');
+        if (!in_array('folder', $ucols, true)) $db->exec("alter table uploads add column folder text default ''");
+        // wer hochgeladen hat (ukey: '' = Besitzer; ältere Uploads gelten als vom Besitzer)
+        if (!in_array('user', $ucols, true)) $db->exec("alter table uploads add column user text default ''");
+        $db->exec('create table if not exists vfolders(path text primary key, created text default current_timestamp)');
+        // Bewertungen je Benutzer (1–5 Sterne) für Dateien/Fassungen
+        $db->exec('create table if not exists ratings(user text default \'\', key text, uid text, r int,
+            at text default current_timestamp, primary key(user, key))');
+        // Benutzer, die in der App angelegt wurden, und Rechte (auch für Benutzer aus config.php)
+        $db->exec('create table if not exists users(name text primary key, hash text, admin int default 0, see_all int default 0,
+            created text default current_timestamp)');
+        // Recht „darf hochladen“: bisherige Benutzer behalten es (bis dahin durfte jeder hochladen)
+        $uc = array_column($db->query('pragma table_info(users)')->fetchAll(), 'name');
+        if (!in_array('upload', $uc, true)) $db->exec('alter table users add column upload int default 0; update users set upload=1');
+        // online ausgeblendete Stücke (Datei bleibt am PC/im Index) – Schlüssel: sha1 bzw. sha1#seite
+        $db->exec("create table if not exists hidden(key text primary key, uid text, title text, user text default '',
+            at text default current_timestamp)");
+        // Angaben zum Stück: Komponist/Autor, Quelle (Bearbeiter, Sammlung), Rechte ('frei' | 'geschuetzt' | '' = ungeklärt)
+        $db->exec("create table if not exists pinfo(uid text primary key, sha1 text, author text default '', source text default '',
+            rights text default '', updated text default current_timestamp)");
+        // eigene Merklisten je Benutzer: user = '' gehört dem Besitzer (erster Benutzer bzw. lokal)
+        foreach (['lists', 'shares'] as $t) {
+            $c = array_column($db->query("pragma table_info($t)")->fetchAll(), 'name');
+            if (!in_array('user', $c, true)) $db->exec("alter table $t add column user text default ''");
+        }
+        foreach (['stars' => 'added text default current_timestamp', 'recent' => 'opened text'] as $t => $extra) {
+            $c = array_column($db->query("pragma table_info($t)")->fetchAll(), 'name');
+            if (in_array('user', $c, true)) continue;
+            $col = explode(' ', $extra)[0];
+            $db->exec("begin;
+                create table {$t}_neu(user text default '', uid text, sha1 text, $extra, primary key(user, uid));
+                insert into {$t}_neu(user, uid, sha1, $col) select '', uid, sha1, $col from $t;
+                drop table $t;
+                alter table {$t}_neu rename to $t;
+                commit;");
+        }
+    }
+    return $db;
+}
+
+/** Quellen aus dem Index, deren Dateien auf diesem Server fehlen (z. B. Lernvideos am Webspace) – werden ausgeblendet */
+function hidden_srcs(): array
+{
+    static $h = null;
+    if ($h === null) {
+        $h = [];
+        foreach (idx()->query('select distinct src from files')->fetchAll(PDO::FETCH_COLUMN) as $src) {
+            if ($src !== 'up' && !isset(cfg('sources')[$src])) $h[] = $src;
+        }
+    }
+    return $h;
+}
+
+// Muss zu norm() in indexer/notenindex.py passen
+function norm(string $s): string
+{
+    static $map = [
+        'ä' => 'a', 'ö' => 'o', 'ü' => 'u', 'ß' => 'ss', 'à' => 'a', 'á' => 'a', 'â' => 'a',
+        'è' => 'e', 'é' => 'e', 'ê' => 'e', 'ë' => 'e', 'ì' => 'i', 'í' => 'i', 'î' => 'i',
+        'ï' => 'i', 'ò' => 'o', 'ó' => 'o', 'ô' => 'o', 'ù' => 'u', 'ú' => 'u', 'û' => 'u',
+        'ç' => 'c', 'ñ' => 'n', 'č' => 'c', 'š' => 's', 'ž' => 'z', 'ř' => 'r', 'ě' => 'e',
+        'ý' => 'y', 'ů' => 'u', 'å' => 'a', 'ø' => 'o', 'æ' => 'ae', 'œ' => 'oe',
+    ];
+    // zerlegte Umlaute (z. B. aus macOS-Dateinamen: u + ¨) zuerst entfernen – wie im Python-Indexer (NFKD)
+    $s = preg_replace('/\p{Mn}+/u', '', $s) ?? $s;
+    $s = strtr(mb_strtolower($s, 'UTF-8'), $map);
+    $s = preg_replace('/[^a-z0-9]+/', ' ', $s);
+    return trim($s);
+}
+
+function json_out($data, int $code = 200): never
+{
+    http_response_code($code);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+function start_session(): void
+{
+    if (session_status() === PHP_SESSION_NONE) {
+        session_set_cookie_params([
+            'lifetime' => 60 * 60 * 24 * 365,
+            'path' => dirname($_SERVER['SCRIPT_NAME']) === '/' ? '/' : dirname($_SERVER['SCRIPT_NAME']) . '/',
+            'httponly' => true,
+            'samesite' => 'Lax',
+            'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        ]);
+        ini_set('session.gc_maxlifetime', (string)(60 * 60 * 24 * 365));
+        if ($dir = cfg('session_dir')) {
+            if (!is_dir($dir)) {
+                @mkdir($dir, 0700, true);
+            }
+            session_save_path($dir);
+        }
+        session_name('notenmappe');
+        session_start();
+    }
+}
+
+/** Besitzer der Notenmappe: erster Benutzer in der Konfiguration (lokal ohne Anmeldung: 'lokal') */
+function owner_user(): string
+{
+    if (!auth_enabled()) return 'lokal';
+    return (string)(array_key_first(cfg('auth')['users'] ?? []) ?? '');
+}
+
+/** Schlüssel für eigene Merklisten (Wichtig, Zuletzt, Mappen, Freigaben): '' = Besitzer, sonst Benutzername */
+function ukey(): string
+{
+    $u = current_user();
+    return ($u === null || $u === owner_user()) ? '' : $u;
+}
+
+/** Mappe lesen: eigene, oder alle mit Recht „Mappen der anderen sehen“ */
+function can_read_list(int $id): void
+{
+    if (user_can('see_all')) {
+        $q = udb()->prepare('select 1 from lists where id=?');
+        $q->execute([$id]);
+        if ($q->fetchColumn()) return;
+    }
+    own_list($id);
+}
+
+/** Mappe gehört dem angemeldeten Benutzer? Sonst 404. */
+function own_list(int $id): void
+{
+    $q = udb()->prepare('select 1 from lists where id=? and user=?');
+    $q->execute([$id, ukey()]);
+    if (!$q->fetchColumn()) json_out(['error' => 'Mappe fehlt'], 404);
+}
+
+function auth_enabled(): bool
+{
+    return (bool)(cfg('auth')['enabled'] ?? false);
+}
+
+function current_user(): ?string
+{
+    if (!auth_enabled()) {
+        return 'lokal';
+    }
+    start_session();
+    $u = $_SESSION['user'] ?? null;
+    // gelöschte Benutzer sind sofort abgemeldet
+    return ($u !== null && isset(all_users()[$u])) ? $u : null;
+}
+
+/**
+ * Alle Benutzer: aus config.php und in der App angelegte.
+ * name => [hash, admin, see_all, source ('config'|'app'), owner]
+ * Der Besitzer (erster Benutzer in config.php) hat immer alle Rechte.
+ */
+function all_users(): array
+{
+    static $all = null;
+    if ($all !== null) return $all;
+    $all = [];
+    $owner = owner_user();
+    foreach (cfg('auth')['users'] ?? [] as $n => $hash) {
+        $all[$n] = ['hash' => $hash, 'admin' => $n === $owner, 'see_all' => $n === $owner, 'upload' => $n === $owner, 'source' => 'config', 'owner' => $n === $owner];
+    }
+    foreach (udb()->query('select * from users') as $r) {
+        $n = $r['name'];
+        if (isset($all[$n]) && $all[$n]['owner']) continue;
+        $all[$n] = ['hash' => $r['hash'] ?: ($all[$n]['hash'] ?? ''), 'admin' => (bool)$r['admin'], 'see_all' => (bool)$r['see_all'],
+            'upload' => (bool)($r['upload'] ?? 0), 'source' => $all[$n]['source'] ?? 'app', 'owner' => false];
+    }
+    return $all;
+}
+
+/** Recht des angemeldeten Benutzers: 'admin' (Benutzer verwalten), 'see_all' (Mappen der anderen sehen), 'upload' (Noten hochladen) */
+function user_can(string $right): bool
+{
+    if (!auth_enabled()) return true;
+    $u = current_user();
+    return $u !== null && !empty(all_users()[$u][$right]);
+}
+
+function require_login(): void
+{
+    if (current_user() === null) {
+        json_out(['error' => 'login'], 401);
+    }
+}
+
+/**
+ * Passwort prüfen: PHP-Hash ($2y$…, password_hash) oder
+ * „pbkdf2_sha256$Runden$Salz$Hash“ (Salz/Hash base64) – so erzeugt ihn tools/einrichten.py ohne PHP.
+ */
+function check_password(string $pass, string $hash): bool
+{
+    if (str_starts_with($hash, 'pbkdf2_sha256$')) {
+        $p = explode('$', $hash);
+        if (count($p) !== 4 || (int)$p[1] < 1) return false;
+        $calc = hash_pbkdf2('sha256', $pass, (string)base64_decode($p[2], true), (int)$p[1], 32, true);
+        return hash_equals((string)base64_decode($p[3], true), $calc);
+    }
+    return password_verify($pass, $hash);
+}
+
+function login(string $user, string $pass): bool
+{
+    $users = all_users();
+    if (isset($users[$user]) && $users[$user]['hash'] !== '' && check_password($pass, $users[$user]['hash'])) {
+        start_session();
+        session_regenerate_id(true);
+        $_SESSION['user'] = $user;
+        return true;
+    }
+    usleep(400000);
+    return false;
+}
+
+function thumb_url(?string $sha1, $has): ?string
+{
+    return $has ? 'file.php?thumb=' . $sha1 : null;
+}
+
+function file_path(array $f): ?string
+{
+    $src = cfg('sources')[$f['src']] ?? null;
+    if (!$src) {
+        return null;
+    }
+    $p = rtrim($src, '/\\') . '/' . $f['relpath'];
+    $real = realpath($p);
+    $base = realpath($src);
+    if (!$real || !$base || !str_starts_with($real, $base)) {
+        return null;
+    }
+    return $real;
+}
+
+function overrides(): array
+{
+    static $o = null;
+    if ($o === null) {
+        $o = [];
+        foreach (udb()->query('select * from overrides') as $r) {
+            $o[$r['uid']] = $r;
+        }
+    }
+    return $o;
+}
+
+/** Angemeldet als Besitzer der Notenmappe (bzw. lokal ohne Anmeldung)? */
+function is_owner(): bool
+{
+    return !auth_enabled() || current_user() === owner_user();
+}
+
+/** online ausgeblendete Stücke: key => 1 */
+function hidden_keys(bool $reload = false): array
+{
+    static $m = null;
+    if ($m === null || $reload) $m = array_fill_keys(udb()->query('select key from hidden')->fetchAll(PDO::FETCH_COLUMN), 1);
+    return $m;
+}
+
+/** Hochgeladene Datei löschen: nur wer sie hochgeladen hat – der Besitzer darf alle */
+function can_delete_upload(array $f): bool
+{
+    if (($f['src'] ?? '') !== 'up') return false;
+    if (is_owner()) return true;
+    return ukey() !== '' && ($f['upload_user'] ?? '') === ukey();
+}
+
+/** Angaben zum Stück (Komponist, Quelle, Rechte): uid => Zeile */
+function pinfo(bool $reload = false): array
+{
+    static $m = null;
+    if ($m === null || $reload) {
+        $m = [];
+        foreach (udb()->query('select uid, author, source, rights from pinfo') as $r) $m[$r['uid']] = $r;
+    }
+    return $m;
+}
+
+function pinfo_save(array $f, array $v): void
+{
+    $old = pinfo()[$f['uid']] ?? ['author' => '', 'source' => '', 'rights' => ''];
+    $row = [];
+    foreach (['author', 'source', 'rights'] as $k) $row[$k] = array_key_exists($k, $v) ? mb_substr(trim((string)$v[$k]), 0, 200) : $old[$k];
+    if (!in_array($row['rights'], ['', 'frei', 'geschuetzt'], true)) $row['rights'] = '';
+    udb()->prepare("insert or replace into pinfo(uid, sha1, author, source, rights, updated) values(?,?,?,?,?,datetime('now'))")
+        ->execute([$f['uid'], $f['key'] ?? $f['sha1'], $row['author'], $row['source'], $row['rights']]);
+    pinfo(true);
+}
+
+/** Datensatz aus files → Ausgabeformat für die App */
+/** eigene Bewertungen: key (sha1 bzw. sha1#seite) => 1..5 */
+function ratings(): array
+{
+    static $m = null;
+    if ($m === null) {
+        $m = [];
+        $q = udb()->prepare('select key, r from ratings where user=?');
+        $q->execute([ukey()]);
+        foreach ($q->fetchAll() as $r) $m[$r['key']] = (int)$r['r'];
+    }
+    return $m;
+}
+
+/** Anzahl Stücke je Heft (uid des Hefts => n): eigenes Inhaltsverzeichnis vor automatisch erkannten */
+function heft_counts(): array
+{
+    static $m = null;
+    if ($m === null) {
+        $m = [];
+        foreach (idx()->query('select parent, count(*) n from files where parent is not null group by parent') as $r) $m[$r['parent']] = (int)$r['n'];
+        $ut = user_tocs();
+        if ($ut) {
+            $ph = implode(',', array_fill(0, count($ut), '?'));
+            $q = idx()->prepare("select uid, sha1 from files where parent is null and sha1 in ($ph)");
+            $q->execute(array_keys($ut));
+            foreach ($q->fetchAll() as $r) $m[$r['uid']] = count($ut[$r['sha1']]);
+        }
+    }
+    return $m;
+}
+
+function present(array $f, array $extra = []): array
+{
+    if (empty($f['parent']) && isset(heft_counts()[$f['uid']])) $extra += ['nparts' => heft_counts()[$f['uid']]];
+    $extra += ['rating' => ratings()[$f['key'] ?? $f['sha1']] ?? 0];
+    $ov = overrides()[$f['uid']] ?? null;
+    $tags = $f['tags'] !== '' ? explode('|', $f['tags']) : [];
+    $dance = $f['dance'];
+    $title = $f['title'];
+    if ($ov) {
+        if ($ov['title']) $title = $ov['title'];
+        if ($ov['dance'] !== null && $ov['dance'] !== '') $dance = $ov['dance'] === '-' ? '' : $ov['dance'];
+        if ($ov['tags'] !== null && $ov['tags'] !== '') $tags = $ov['tags'] === '-' ? [] : explode('|', $ov['tags']);
+    }
+    $cat = item_cat($f);
+    $available = $f['src'] === 'up' || isset(cfg('sources')[$f['src']]);
+    if ($f['src'] === 'up') $f['label'] = cat_labels()[$cat] ?? 'Hochgeladen';
+    return array_merge([
+        'id' => (int)$f['id'],
+        'uid' => $f['uid'],
+        'title' => $title,
+        'name' => $f['name'],
+        'src' => $f['src'],
+        'cat' => $cat,
+        'label' => $cat === $f['src'] ? $f['label'] : (cat_labels()[$cat] ?? $cat),
+        'folder' => $f['folder'],
+        'kind' => $f['kind'],
+        'ext' => $f['ext'],
+        'size' => (int)$f['size'],
+        'mtime' => (int)$f['mtime'],
+        'pages' => $f['pages'] !== null ? (int)$f['pages'] : null,
+        'dance' => $dance,
+        'tags' => $tags,
+        'piece' => piece_of($f),
+        'variant' => $f['variant'] ?? '',
+        'instrument' => instrument_of($f),
+        'author' => pinfo()[$f['uid']]['author'] ?? '',
+        'source' => pinfo()[$f['uid']]['source'] ?? '',
+        'rights' => pinfo()[$f['uid']]['rights'] ?? '',
+        'upload' => $f['src'] === 'up',
+        'can_delete' => can_delete_upload($f),
+        'hidden' => isset(hidden_keys()[$f['key'] ?? $f['sha1']]),
+        'sha1' => $f['sha1'],
+        'dup' => (int)$f['dup'],
+        'key' => $f['key'] ?? $f['sha1'],
+        'thumb' => !empty($f['page_from']) ? 'file.php?thumb=' . $f['sha1'] . '_p' . $f['page_from'] : thumb_url($f['sha1'], $f['thumb']),
+        // Adresse über den Inhalts-Hash: bleibt nach Neuindizierung gleich (wichtig für Offline-Cache)
+        'url' => $available ? 'file.php?h=' . $f['sha1'] : null,
+        'text_source' => $f['text_source'],
+        // Stück in einem Heft
+        'parent' => $f['parent'] ?? null,
+        'from' => isset($f['page_from']) ? (int)$f['page_from'] : null,
+        'to' => isset($f['page_to']) ? (int)$f['page_to'] : null,
+        'heft' => !empty($f['parent']) ? make_heft_title($f['name']) : null,
+        'part_src' => $f['part_src'] ?? null,
+        // Ordner gelöschter Kopien (nur bei ganzen Dateien)
+        'linked' => empty($f['parent']) ? array_values(array_unique(array_column(merged()[$f['sha1']] ?? [], 0))) : [],
+    ], $extra);
+}
+
+/**
+ * Gelöschte Dubletten: sha1 → [[folder, name], …]. Das verbliebene Original „liegt“ weiterhin
+ * virtuell in diesen Ordnern und ist unter den alten Namen auffindbar.
+ */
+function merged(): array
+{
+    static $m = null;
+    if ($m === null) {
+        $m = [];
+        foreach (udb()->query('select sha1, removed_folder, removed_name from merged') as $r) {
+            $m[$r['sha1']][] = [$r['removed_folder'], $r['removed_name']];
+        }
+    }
+    return $m;
+}
+
+/** Kategorie eines Eintrags: eigene Korrektur, sonst die des Hefts, sonst der Quellordner. */
+function item_cat(array $f): string
+{
+    $o = overrides();
+    foreach ([$f['uid'] ?? '', $f['parent'] ?? ''] as $u) {
+        if ($u !== '' && !empty($o[$u]['cat'])) return $o[$u]['cat'];
+    }
+    if (($f['src'] ?? '') === 'up') return $f['cat'] ?: 'noten';
+    return src_cats()[$f['src']] ?? $f['src'];
+}
+
+/** Quelle → Kategorie (z. B. „gsb“ = Griffschrift aus einem zweiten Ordner zählt als „gs“) */
+function src_cats(): array
+{
+    static $c = null;
+    if ($c === null) {
+        $c = [];
+        $m = idx()->query("select value from meta where key='sources'")->fetchColumn();
+        foreach (json_decode($m ?: '[]', true) as $s) $c[$s['key']] = $s['cat'] ?? $s['key'];
+    }
+    return $c;
+}
+
+/** alle Quellen, die zu den gewählten Kategorien gehören */
+function srcs_for_cats(array $cats): array
+{
+    return array_keys(array_filter(src_cats(), fn($c) => in_array($c, $cats, true)));
+}
+
+function cat_labels(): array
+{
+    static $l = null;
+    if ($l === null) {
+        $l = [];
+        $m = idx()->query("select value from meta where key='sources'")->fetchColumn();
+        foreach (json_decode($m ?: '[]', true) as $s) {
+            if (($s['cat'] ?? $s['key']) === $s['key']) $l[$s['key']] = $s['label'];
+        }
+        $l += DEFAULT_CATS;   // Standard-Kategorien für hochgeladene Noten
+    }
+    return $l;
+}
+
+/** uids mit Kategorie-Korrektur (für die Vorauswahl in SQL) */
+function cat_override_uids(): array
+{
+    return array_keys(array_filter(overrides(), fn($o) => !empty($o['cat'])));
+}
+
+function make_heft_title(string $name): string
+{
+    return trim(preg_replace('/\s+/', ' ', str_replace('_', ' ', pathinfo($name, PATHINFO_FILENAME))));
+}
+
+// ------------------------------------------------------------------ Hefte / Inhaltsverzeichnisse
+
+const DANCES = [
+    'Walzer' => '/walzer|waltz/', 'Polka' => '/polka/', 'Boarischer' => '/boarisch|bairisch/', 'Landler' => '/landler/',
+    'Marsch' => '/marsch/', 'Plattler' => '/plattler/', 'Schottisch' => '/schottisch/', 'Mazurka' => '/mazurka/',
+    'Galopp' => '/galopp/', 'Zwiefacher' => '/zwiefach/', 'Rheinländer' => '/rheinlander/', 'Jodler' => '/jodler/',
+];
+
+function find_dance(string $n): string
+{
+    foreach (DANCES as $d => $rx) if (preg_match($rx, $n)) return $d;
+    return '';
+}
+
+/** Eigene (vom Benutzer bearbeitete) Inhaltsverzeichnisse: sha1 => [[t, p], …] (PDF-Seiten) */
+function user_tocs(): array
+{
+    static $t = null;
+    if ($t === null) {
+        $t = [];
+        foreach (udb()->query('select sha1, entries from tocs') as $r) $t[$r['sha1']] = json_decode($r['entries'], true) ?: [];
+    }
+    return $t;
+}
+
+/** Stück-Zeilen eines Hefts aus dem eigenen Inhaltsverzeichnis bilden (gleiches Format wie files-Zeilen). */
+function user_parts(array $parent): array
+{
+    $ents = user_tocs()[$parent['sha1']] ?? null;
+    if ($ents === null) return [];
+    usort($ents, fn($a, $b) => $a['p'] <=> $b['p']);
+    $n = (int)$parent['pages'];
+    $out = [];
+    $ents = array_values($ents);
+    $perPage = [];
+    foreach ($ents as $k => $e) {
+        $from = max(1, min($n, (int)$e['p']));
+        $to = isset($ents[$k + 1]) ? max($from, min($n, (int)$ents[$k + 1]['p'] - 1)) : $n;
+        if (!empty($e['e'])) $to = max($from, min($n, (int)$e['e']));   // ausdrückliche Endseite (Stück endet mitten auf einer Seite)
+        $perPage[$from] = ($perPage[$from] ?? 0) + 1;
+        $sfx = $perPage[$from] === 1 ? (string)$from : $from . '.' . $perPage[$from];   // mehrere Stücke je Seite
+        $nt = norm($e['t']);
+        // Tanzart aus dem Titel; sonst nur, wenn das Heft selbst so heißt ("20 Polkas"), nicht bei "17 Volkstänze"
+        $dance = find_dance($nt) ?: find_dance(norm(pathinfo($parent['name'], PATHINFO_FILENAME)));
+        $tags = array_values(array_filter(explode('|', $parent['tags']), fn($x) => !isset(DANCES[$x])));
+        if ($dance) $tags[] = $dance;
+        $out[] = array_merge($parent, [
+            'uid' => $parent['uid'] . '#' . $sfx, 'key' => $parent['sha1'] . '#' . $sfx, 'title' => $e['t'],
+            'parent' => $parent['uid'], 'page_from' => $from, 'page_to' => $to, 'pages' => $to - $from + 1,
+            'part_src' => 'eigen', 'dance' => $dance, 'tags' => implode('|', array_unique($tags)),
+            'piece' => trim(preg_replace('/\b\d+\b/', ' ', $nt)), 'variant' => '', 'thumb' => 1, 'dup' => $parent['dup'],
+        ]);
+    }
+    return $out;
+}
+
+/** Inhalt eines Hefts: eigenes Verzeichnis, sonst automatisch erkanntes. */
+function heft_parts(array $parent): array
+{
+    if (isset(user_tocs()[$parent['sha1']])) return user_parts($parent);
+    $q = idx()->prepare('select * from files where parent=? order by page_from');
+    $q->execute([$parent['uid']]);
+    return $q->fetchAll();
+}
+
+require_once __DIR__ . '/stimmen.php';

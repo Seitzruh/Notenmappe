@@ -1,0 +1,14 @@
+# --- persönliche Daten und Zugänge: NIE ins Git ---
+data/
+upload/
+deploy/*.local.json
+deploy/stand.*.json
+indexer/config.json
+public/config.php
+# --- erzeugt / heruntergeladen ---
+.venv/
+__pycache__/
+*.pyc
+tools/php/
+tools/dl/
+*.log

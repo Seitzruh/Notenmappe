@@ -1,0 +1,11 @@
+# Zum Einlesen der Sammlung (indexer/notenindex.py) – installiert "Einrichten.bat" automatisch.
+pymupdf>=1.24          # PDF: Text, Eigenschaften, Vorschaubilder
+pillow>=10             # Bilder (Vorschaubilder, TIF umwandeln)
+# Texterkennung (OCR) über die in Windows eingebaute Erkennung – nur unter Windows
+winrt-runtime; sys_platform == "win32"
+winrt-Windows.Foundation; sys_platform == "win32"
+winrt-Windows.Foundation.Collections; sys_platform == "win32"
+winrt-Windows.Globalization; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging; sys_platform == "win32"
+winrt-Windows.Media.Ocr; sys_platform == "win32"
+winrt-Windows.Storage.Streams; sys_platform == "win32"

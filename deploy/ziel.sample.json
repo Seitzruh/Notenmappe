@@ -1,0 +1,12 @@
+{
+  "url": "https://noten.meine-domain.de",
+  "app_name": "Notenmappe",
+  "methode": "ftp",
+  "host": "ftp.mein-anbieter.de",
+  "port": 21,
+  "tls": true,
+  "benutzer": "mein-ftp-benutzer",
+  "passwort": "",
+  "ordner": "noten",
+  "schluessel": ""
+}

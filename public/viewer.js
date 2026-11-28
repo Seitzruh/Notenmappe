@@ -1,0 +1,417 @@
+// Notenmappe – Anzeige für PDF (1 oder 2 Seiten nebeneinander), Bilder und Videos.
+import * as pdfjsLib from './vendor/pdfjs/pdf.min.mjs';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+const PDF_OPTS = {
+  cMapUrl: new URL('./vendor/pdfjs/cmaps/', import.meta.url).href,
+  cMapPacked: true,
+  standardFontDataUrl: new URL('./vendor/pdfjs/standard_fonts/', import.meta.url).href,
+  wasmUrl: new URL('./vendor/pdfjs/wasm/', import.meta.url).href,
+  iccUrl: new URL('./vendor/pdfjs/iccs/', import.meta.url).href,
+  isEvalSupported: false,
+  enableScripting: false,
+};
+
+const $ = (id) => document.getElementById(id);
+const el = $('viewer');
+const stage = $('vwStage');
+const pref = {
+  get mode() { return localStorage.getItem('vw.mode') || 'auto'; },   // auto | 1 | 2
+  set mode(v) { localStorage.setItem('vw.mode', v); },
+  get offset() { return localStorage.getItem('vw.offset') === '1'; },
+  set offset(v) { localStorage.setItem('vw.offset', v ? '1' : '0'); },
+};
+
+const S = { lo: 1, hi: 1, docUrl: null, rseq: 0, queue: [], idx: 0, doc: null, page: 1, pages: 0, kind: null, token: 0, onOpen: null, onShare: null };
+
+export function initViewer({ onOpen, onShare, onStar, onAddToList, onEdit, onRate, onPage }) {
+  S.onPage = onPage;
+  S.onOpen = onOpen;
+  S.onShare = onShare;
+  // Favorit / Liste direkt aus der Anzeige
+  $('vwStar').onclick = async () => {
+    const it = S.queue[S.idx];
+    if (!it || !onStar) return;
+    it.star = await onStar(it, !it.star);
+    starState();
+  };
+  $('vwList').onclick = () => { const it = S.queue[S.idx]; if (it && onAddToList) onAddToList(it); };
+  // Bewerten: Leiste mit 5 Sternen unter der Kopfzeile ein-/ausblenden
+  if ($('vwRate')) {
+    $('vwRate').hidden = !onRate;
+    S.onRate = onRate;
+    $('vwRate').onclick = (e) => { e.stopPropagation(); toggleRateBar(); };
+  }
+  // Titel/Angaben korrigieren, ohne die Anzeige zu verlassen
+  if ($('vwEdit')) {
+    $('vwEdit').hidden = !onEdit;
+    $('vwEdit').onclick = async () => {
+      const it = S.queue[S.idx];
+      if (!it || !onEdit) return;
+      const r = await onEdit(it, pagesNow());
+      if (r?.title && !r.part) { it.title = r.title; $('vwTitle').textContent = r.title; }
+      refreshRateBar();
+    };
+  }
+  $('vwClose').onclick = () => close();
+  // sichtbare Blätter-Pfeile links/rechts
+  $('vwPrev').onclick = (e) => { e.stopPropagation(); prev(); };
+  $('vwNext').onclick = (e) => { e.stopPropagation(); next(); };
+  // Zurück-Taste des Browsers/Handys schließt die Anzeige
+  window.addEventListener('popstate', (e) => {
+    if (!el.hidden && !e.state?.nmViewer) hide();
+  });
+  $('vwPrevItem').onclick = () => gotoItem(S.idx - 1);
+  $('vwNextItem').onclick = () => gotoItem(S.idx + 1);
+  $('vwMode').onclick = () => {
+    const cur = spreadSize();
+    pref.mode = cur === 2 ? '1' : '2';
+    render();
+  };
+  $('vwOffset').onclick = () => { pref.offset = !pref.offset; render(); };
+  // Stück aus einem Heft: zwischen „nur dieses Stück“ und „ganzes Heft“ umschalten (aktuelle Seite bleibt)
+  $('vwHeft').onclick = () => {
+    const item = S.queue[S.idx];
+    if (!item?.from || !S.doc) return;
+    S.whole = !S.whole;
+    S.lo = S.whole ? 1 : Math.max(1, item.from);
+    S.hi = S.whole ? S.pages : Math.min(S.pages, item.to || S.pages);
+    S.page = Math.min(Math.max(S.page, S.lo), S.hi);
+    render();
+  };
+  $('vwShare').onclick = () => S.onShare && S.onShare(S.queue[S.idx]);
+
+  document.addEventListener('keydown', (e) => {
+    if (el.hidden) return;
+    // beim Tippen in Eingabefeldern (z. B. Titel ändern) nicht blättern; offener Dialog hat Vorrang
+    const t = e.target;
+    if (t && (t.closest?.('input, textarea, select, [contenteditable="true"]') || t.isContentEditable)) return;
+    if (!document.getElementById('dialog')?.hidden) return;
+    if (['ArrowRight', 'PageDown', 'ArrowDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); next(); }
+    else if (['ArrowLeft', 'PageUp', 'ArrowUp', 'Backspace'].includes(e.key)) { e.preventDefault(); prev(); }
+    else if (e.key === 'Escape') close();
+    else if (e.key === 'Home') { S.page = S.lo; render(); }
+    else if (e.key === 'End') { S.page = S.hi; render(); }
+  });
+
+  // Tippen links/rechts = blättern, Mitte = Leiste ein/aus; Wischen = blättern
+  let sx = 0, sy = 0, st = 0;
+  stage.addEventListener('pointerdown', (e) => { sx = e.clientX; sy = e.clientY; st = Date.now(); });
+  stage.addEventListener('pointerup', (e) => {
+    if (S.kind === 'video' || S.kind === 'audio') return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - st < 800) {
+      dx < 0 ? next() : prev();
+      return;
+    }
+    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) return;
+    const x = e.clientX / window.innerWidth;
+    if (x < 0.3) prev();
+    else if (x > 0.7) next();
+    else el.classList.toggle('immersive');
+  });
+  let rt;
+  window.addEventListener('resize', () => {
+    if (el.hidden || typing()) return;   // Tastatur geht auf: nicht neu zeichnen, sonst schließt sie sofort wieder
+    clearTimeout(rt);
+    rt = setTimeout(render, 150);
+  });
+}
+
+export function openViewer(queue, idx = 0) {
+  S.queue = queue.filter((x) => x && (x.url || x.kind === 'text'));
+  if (!S.queue.length) return;
+  S.idx = Math.max(0, Math.min(idx, S.queue.length - 1));
+  if (el.hidden) history.pushState({ ...(history.state || {}), nmViewer: 1 }, '');
+  el.hidden = false;
+  el.classList.remove('immersive');
+  document.body.style.overflow = 'hidden';
+  if (document.documentElement.requestFullscreen && matchMedia('(pointer: coarse)').matches) {
+    document.documentElement.requestFullscreen().catch(() => {});
+  }
+  const hint = $('vwHint');
+  hint.style.opacity = 1;
+  setTimeout(() => (hint.style.opacity = 0), 2500);
+  load(false);
+}
+
+export function close() {
+  // über den Verlauf schließen, damit „Zurück“ und ✕ dasselbe tun
+  if (history.state?.nmViewer) history.back();
+  else hide();
+}
+
+function hide() {
+  el.hidden = true;
+  stage.replaceChildren();
+  dropDoc();
+  document.body.style.overflow = '';
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+
+function dropDoc() {
+  try { S.task && S.task.destroy(); } catch {}
+  S.task = null;
+  S.doc = null;
+  S.docUrl = null;
+}
+
+function gotoItem(i, atEnd = false) {
+  if (i < 0 || i >= S.queue.length) return false;
+  S.idx = i;
+  load(atEnd);
+  return true;
+}
+
+async function load(atEnd) {
+  const item = S.queue[S.idx];
+  const token = ++S.token;
+  const sameDoc = S.doc && S.docUrl === item.url;   // nächstes Stück im selben Heft: PDF nicht neu laden
+  if (!sameDoc) dropDoc();
+  S.kind = item.kind;
+  S.page = 1;
+  S.pages = 1;
+  S.lo = S.hi = 1;
+  $('vwTitle').textContent = item.title;
+  starState();
+  rateState();
+  $('vwPrevItem').disabled = S.idx === 0;
+  $('vwNextItem').disabled = S.idx >= S.queue.length - 1;
+  $('vwPrevItem').style.visibility = $('vwNextItem').style.visibility = S.queue.length > 1 ? '' : 'hidden';
+  stage.replaceChildren(msg('Lädt …'));
+  if (item.kind !== 'text') S.onOpen && S.onOpen(item);
+  try {
+    if (item.kind === 'pdf') {
+      if (!sameDoc) {
+        const res = await fetch(item.url);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = new Uint8Array(await res.arrayBuffer());
+        if (token !== S.token) return;
+        S.task = pdfjsLib.getDocument({ ...PDF_OPTS, data });
+        S.doc = await S.task.promise;
+        S.docUrl = item.url;
+        if (token !== S.token) return;
+      }
+      S.pages = S.doc.numPages;
+      // Stück in einem Heft: nur dessen Seiten zeigen
+      S.whole = false;
+      S.anchor = Math.max(1, item.from || 1);
+      S.lo = Math.max(1, item.from || 1);
+      S.hi = Math.min(S.pages, item.to || S.pages);
+      S.page = atEnd ? S.hi : S.lo;
+      // Suchtreffer in einem Heft: gleich auf der gefundenen Seite aufschlagen
+      if (!atEnd && !item.from && item.hitpage && item.hitpage <= S.hi) { S.page = item.hitpage; S.anchor = item.hitpage; }
+    }
+    render();
+  } catch (e) {
+    if (token === S.token) stage.replaceChildren(msg('Konnte nicht geladen werden (' + e.message + '). Offline? Dann diese Mappe vorher „offline speichern“.'));
+  }
+}
+
+function msg(t) {
+  const d = document.createElement('div');
+  d.className = 'vw-msg';
+  d.textContent = t;
+  return d;
+}
+
+/** Versatz (erste Seite einzeln) nur bei Heften – kurze Stücke (2–3 Seiten) immer nebeneinander */
+function useOffset() {
+  return pref.offset && S.hi - S.lo + 1 > 3;
+}
+
+function spreadSize() {
+  if (S.kind !== 'pdf' || S.hi - S.lo < 1) return 1;
+  if (pref.mode === '1') return 1;
+  if (pref.mode === '2') return 2;
+  return stage.clientWidth > stage.clientHeight * 1.05 ? 2 : 1;
+}
+
+// Erste Seite der aktuellen Doppelseite
+// Seiten werden relativ zum Anfang des Stücks (S.lo) paarweise angeordnet
+function spreadStart(p) {
+  if (spreadSize() === 1) return p;
+  // Paare am Anfang des Stücks ausrichten (bleibt beim Umschalten auf „ganzes Heft“ gleich)
+  const base = S.anchor || S.lo;
+  const odd = (((p - base) % 2) + 2) % 2 === 1;
+  if (useOffset() && p === S.lo) return p;
+  const first = (useOffset() ? !odd : odd) ? p - 1 : p;
+  return Math.max(S.lo, first);
+}
+
+function visiblePages() {
+  const n = spreadSize();
+  const first = spreadStart(S.page);
+  if (n === 1 || (useOffset() && first === S.lo)) return [first];
+  return first + 1 <= S.hi ? [first, first + 1] : [first];
+}
+
+function next() {
+  const vis = visiblePages();
+  const last = vis[vis.length - 1];
+  if (S.kind === 'pdf' && last < S.hi) { S.page = last + 1; render(); }
+  else gotoItem(S.idx + 1);
+}
+
+function prev() {
+  const first = visiblePages()[0];
+  if (S.kind === 'pdf' && first > S.lo) {
+    S.page = first - 1;
+    S.page = spreadStart(S.page);
+    render();
+  } else gotoItem(S.idx - 1, true);
+}
+
+// Pfeile am Anfang/Ende der ganzen Reihe ausgrauen
+function updateNav() {
+  const pdf = S.kind === 'pdf' && S.doc;
+  const vis = pdf ? visiblePages() : [1];
+  $('vwPrev').disabled = S.idx === 0 && (!pdf || vis[0] <= S.lo);
+  $('vwNext').disabled = S.idx >= S.queue.length - 1 && (!pdf || vis[vis.length - 1] >= S.hi);
+}
+
+async function render() {
+  const item = S.queue[S.idx];
+  if (!item) return;
+  updateNav();
+  const seq = ++S.rseq;
+  const modeBtn = $('vwMode');
+  const offBtn = $('vwOffset');
+  $('vwHeft').hidden = true;
+  modeBtn.hidden = offBtn.hidden = !(S.kind === 'pdf' && S.hi > S.lo);
+  // zeigt den aktuellen Zustand; Tippen schaltet um (wird gemerkt)
+  modeBtn.textContent = spreadSize() === 2 ? '▯▯ 2 Seiten' : '▯ 1 Seite';
+  modeBtn.title = spreadSize() === 2 ? 'Jetzt: 2 Seiten nebeneinander – tippen für 1 Seite' : 'Jetzt: 1 Seite – tippen für 2 Seiten nebeneinander';
+  offBtn.classList.toggle('on', pref.offset);
+  offBtn.disabled = S.hi - S.lo + 1 <= 3;
+  offBtn.title = offBtn.disabled ? 'Versatz gilt nur für Hefte (ab 4 Seiten) – kurze Stücke immer nebeneinander' : 'Erste Seite einzeln (für Hefte)';
+  offBtn.hidden = offBtn.hidden || spreadSize() === 1;
+  const pos = S.queue.length > 1 ? `Stück ${S.idx + 1}/${S.queue.length}` : '';
+
+  if (S.kind === 'image') {
+    const img = new Image();
+    img.src = item.url;
+    img.alt = item.title;
+    img.draggable = false;
+    stage.className = '';
+    stage.replaceChildren(img);
+    $('vwInfo').textContent = [item.label, item.cmp ? item.name : null, pos].filter(Boolean).join(' · ');
+    return;
+  }
+  if (S.kind === 'text') {
+    // Stück ohne Noten: Hinweis-Seite mit Titel und Notiz
+    const card = document.createElement('div');
+    card.className = 'vw-text';
+    const t = document.createElement('div');
+    t.className = 'vw-text-t';
+    t.textContent = item.title;
+    const n = document.createElement('div');
+    n.className = 'vw-text-n';
+    n.textContent = item.note || 'ohne Noten';
+    card.append(t, n);
+    stage.className = '';
+    stage.replaceChildren(card);
+    $('vwInfo').textContent = ['ohne Noten', pos].filter(Boolean).join(' · ');
+    return;
+  }
+  if (S.kind === 'video' || S.kind === 'audio') {
+    const v = document.createElement(S.kind);
+    v.src = item.url;
+    v.controls = true;
+    v.playsInline = true;
+    stage.className = '';
+    stage.replaceChildren(v);
+    $('vwInfo').textContent = [item.label, item.cmp ? item.name : null, pos].filter(Boolean).join(' · ');
+    return;
+  }
+  if (!S.doc) return;
+  const pages = visiblePages();
+  const heftBtn = $('vwHeft');
+  heftBtn.hidden = !item.from;
+  heftBtn.classList.toggle('on', !!S.whole);
+  heftBtn.textContent = S.whole ? '♪ nur dieses Stück' : '📖 ganzes Heft';
+  // Heft oder einzelnes Stück? – sichtbar in der Infozeile
+  const range = item.from && !S.whole
+    ? `📖 Stück aus Heft „${item.heft || ''}“ · Seite ${pages.join('–')} (Stück: S. ${S.lo}–${S.hi})`
+    : item.from || item.nparts
+      ? `📖 Heft${item.nparts ? ` (${item.nparts} Stücke)` : ''} · Seite ${pages.join('–')} von ${S.pages}`
+      : `Seite ${pages.join('–')} von ${S.pages}`;
+  $('vwInfo').textContent = [range, item.cmp ? item.name : null, pos].filter(Boolean).join(' · ');
+  stage.className = pages.length === 2 ? 'two' : '';
+  const W = stage.clientWidth / pages.length - (pages.length === 2 ? 4 : 0);
+  const H = stage.clientHeight;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const canvases = await Promise.all(pages.map(async (n) => {
+    const page = await S.doc.getPage(n);
+    const v1 = page.getViewport({ scale: 1 });
+    const scale = Math.min(W / v1.width, H / v1.height);
+    const vp = page.getViewport({ scale: scale * dpr });
+    const c = document.createElement('canvas');
+    c.width = Math.floor(vp.width);
+    c.height = Math.floor(vp.height);
+    c.style.width = Math.floor(vp.width / dpr) + 'px';
+    c.style.height = Math.floor(vp.height / dpr) + 'px';
+    await page.render({ canvas: c, viewport: vp }).promise;
+    return c;
+  }));
+  if (seq !== S.rseq) return;
+  stage.replaceChildren(...canvases);
+  refreshRateBar();
+  // im ganzen Heft: Titel = Stück(e) auf den sichtbaren Seiten
+  if (S.onPage && item.kind === 'pdf' && (!item.from || S.whole)) {
+    S.onPage(item, pages).then((t) => { if (seq === S.rseq) $('vwTitle').textContent = t || item.title; }).catch(() => {});
+  } else $('vwTitle').textContent = item.title;
+  // nächste Seiten vorab laden
+  const nx = pages[pages.length - 1] + 1;
+  if (nx <= S.hi) S.doc.getPage(nx).catch(() => {});
+}
+
+function rateState() {
+  const b = $('vwRate');
+  if (!b) return;
+  const it = S.queue[S.idx];
+  const heft = it && it.kind === 'pdf' && !it.from && (it.pages || 1) > 3;
+  const r = it?.rating || 0;
+  const narrow = matchMedia('(max-width: 760px)').matches;
+  b.textContent = '✎ ' + (!heft && r ? (narrow ? '★' + r : '★'.repeat(r)) : (narrow ? '☆' : '☆ Bewerten'));
+  b.classList.toggle('on', !heft && !!r);
+  b.hidden = !S.onRate;
+  refreshRateBar();
+}
+/** sichtbare Seiten (bei PDF), sonst [1] */
+export function pagesNow() {
+  return S.kind === 'pdf' && S.doc ? visiblePages() : [1];
+}
+const typing = () => !!document.activeElement?.matches?.('input, textarea, select, [contenteditable="true"]');
+function refreshRateBar() {
+  const bar = document.getElementById('vwRateBar');
+  // während im Feld getippt wird, die Leiste nicht neu aufbauen (Fokus/Tastatur bliebe sonst nicht)
+  if (bar && !bar.hidden && S.onRate && !(typing() && bar.contains(document.activeElement))) S.onRate(bar, S.queue[S.idx], pagesNow());
+}
+function toggleRateBar() {
+  let bar = document.getElementById('vwRateBar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'vwRateBar';
+    bar.hidden = true;
+    bar.addEventListener('pointerdown', (e) => e.stopPropagation());
+    bar.addEventListener('pointerup', (e) => e.stopPropagation());
+    bar.addEventListener('click', (e) => e.stopPropagation());
+    el.append(bar);
+  }
+  bar.hidden = !bar.hidden;
+  if (!bar.hidden && !bar.children.length) bar.textContent = 'Lädt …';
+  refreshRateBar();
+}
+export function closeRateBar() {
+  const bar = document.getElementById('vwRateBar');
+  if (bar) bar.hidden = true;
+}
+
+function starState() {
+  const it = S.queue[S.idx];
+  const b = $('vwStar');
+  b.textContent = it?.star ? '♥' : '♡';
+  b.classList.toggle('on', !!it?.star);
+  b.title = it?.star ? 'Favorit – entfernen' : 'Zu den Favoriten';
+}
