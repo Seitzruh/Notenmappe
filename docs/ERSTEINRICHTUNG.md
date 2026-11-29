@@ -32,8 +32,9 @@ Noten\                         ← diesen Ordner wählst du beim Einrichten
 > Filter-Knöpfe „Griffschrift“, „Noten“, „Liedtexte“. Lege darum wenige, grobe Hauptordner an
 > (nach Art oder Instrument) und sortiere feiner in Unterordnern.
 
-Unterstützt werden PDF, JPG, PNG, GIF, WEBP, BMP, TIF sowie Videos und Audio. Videos können am PC
-bleiben und werden dann nicht hochgeladen.
+Unterstützt werden PDF, JPG, PNG, GIF, WEBP, BMP, TIF sowie Videos und Audio. Eine große Video-Sammlung
+kann am PC bleiben und wird dann nicht hochgeladen. Einzelne Lernvideos lädst du in der App hoch
+(Kategorie „Lernvideo“, bis 500 MB je Datei) und gibst sie gezielt per Link frei, z. B. einem Schüler.
 
 Keine Sammlung am PC? Kein Problem: Überspringe Schritt 2 des Assistenten. Die Noten kommen dann
 später direkt im Browser per Foto oder PDF in die App.
@@ -179,7 +180,8 @@ python3 tools/einrichten.py                 # Assistent
 | Im Browser „Fehler 500“ oder eine leere Seite | PHP-Version im Kundenbereich auf 8.1+ stellen. Mit `check.php` prüfen |
 | Im Browser „config.php fehlt“ | `Webspace aktualisieren.bat` lief noch nicht vollständig. Erneut starten |
 | Anmelden geht nicht | `deploy\Passwort setzen.bat`, dann `Webspace aktualisieren.bat` |
-| Hochladen im Browser scheitert bei großen PDFs | Upload-Grenze des Webspace erhöhen (PHP-Einstellungen: `upload_max_filesize` und `post_max_size` auf 64M) |
+| Video ist „zu groß“ | Grenze sind 500 MB je Datei. Video kürzen oder in 720p aufnehmen. Die Upload-Grenze des Webspace selbst spielt keine Rolle, große Dateien gehen in Stücken |
+| Video spielt auf manchen Geräten nicht | iPhone-Videos sind meist HEVC. Für alle Geräte: iPhone → Einstellungen → Kamera → Formate → „Maximale Kompatibilität“ (doppelt so groß) |
 | Mappen/Uploads im Browser lassen sich nicht speichern | Der Ordner `_data` muss für PHP beschreibbar sein. Per FTP die Rechte von `_data` auf 755 setzen, bei manchen Anbietern 775 |
 | Erstes Hochladen bricht immer wieder ab | Einfach neu starten. Es geht dort weiter, wo es aufgehört hat |
 

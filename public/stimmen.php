@@ -177,7 +177,7 @@ function adopt_uploads(): int
     foreach ($ups as $u) {
         $q->execute([$u['sha1']]);
         $f = $q->fetch();
-        if (!$f) continue;
+        if (!$f || !isset(cfg('sources')[$f['src']])) continue;   // nur übernehmen, was online auch abrufbar ist
         $old = 'up/' . $u['id'];
         $new = $f['uid'];
         $U->beginTransaction();
@@ -290,9 +290,9 @@ function all_folders(): array
 
 /** Kategorien für neue Installationen (ohne Index-Skript) */
 const DEFAULT_CATS = ['gs' => 'Griffschrift', 'noten' => 'Noten', 'texte' => 'Liedtext', 'gitarre' => 'Gitarre',
-    'audio' => 'Hörbeispiel', 'sonstiges' => 'Sonstiges'];
+    'audio' => 'Hörbeispiel', 'videos' => 'Lernvideo', 'sonstiges' => 'Sonstiges'];
 /** Kategorien, die immer angeboten werden (auch leer), z. B. zum Hochladen */
-const ALWAYS_CATS = ['audio', 'sonstiges'];
+const ALWAYS_CATS = ['audio', 'videos', 'sonstiges'];
 
 /** sha1 aller Dateien, die eine Mappen-Freigabe zeigen darf (alle Stimmen der Stücke) */
 function list_share_shas(int $listId): array

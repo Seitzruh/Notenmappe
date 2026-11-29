@@ -76,7 +76,9 @@ def main():
     a = ap.parse_args()
 
     cfg = json.loads(H.INDEX_CFG.read_text(encoding='utf-8-sig')) if H.INDEX_CFG.exists() else {'sources': []}
-    sources = {s['key']: s for s in cfg.get('sources', []) if s.get('copy') and os.path.isdir(s.get('path', ''))}
+    # alle Sammlungsordner, auch solche, die nur am PC liegen (z. B. Lernvideos, "copy": false) –
+    # ein dort hochgeladenes Video bleibt dann zusätzlich online (der Server übernimmt nur, was er selbst zeigen kann)
+    sources = {s['key']: s for s in cfg.get('sources', []) if os.path.isdir(s.get('path', ''))}
     if not sources:
         print('Keine Sammlungsordner am PC eingerichtet – Uploads bleiben nur am Server.')
         return

@@ -260,7 +260,8 @@ const genericTitle = (t) => !t || t.length < 3 || /^[\d\s_.-]+$/.test(t);
 export async function uploadDialog(files = [], opts = {}) {
   const { h, api, toast } = D;
   const info = D.info();
-  const cats = info.sources.filter((s) => !s.alias && s.key !== 'videos');
+  const cats = (info.upload_cats || info.sources.filter((s) => !s.alias)).map((s) => ({ ...s }));
+  const videoCat = cats.find((c) => c.key === 'videos')?.key;
   const last = JSON.parse(localStorage.getItem('nm.up.last') || '{}');
   const state = {
     entries: [],          // { files:[File], kind, title, cat, instrument, dance, tags, pieceUid, cands, status, analysis }
@@ -280,7 +281,7 @@ export async function uploadDialog(files = [], opts = {}) {
     const box = h('div', { class: 'up-entries' });
     const drop = h('div', { class: 'up-drop' });
     const status = h('div', { class: 'up-status' });
-    const pickFiles = h('input', { type: 'file', multiple: true, accept: 'application/pdf,image/*,audio/*', hidden: true, onchange: (e) => addFiles([...e.target.files]) });
+    const pickFiles = h('input', { type: 'file', multiple: true, accept: 'application/pdf,image/*,audio/*,video/*', hidden: true, onchange: (e) => addFiles([...e.target.files]) });
     const takePhoto = h('input', { type: 'file', accept: 'image/*', capture: 'environment', multiple: true, hidden: true, onchange: (e) => addFiles([...e.target.files]) });
     const listSel = h('select', {},
       h('option', { value: '' }, '– keine Mappe –'),
@@ -411,10 +412,20 @@ export async function uploadDialog(files = [], opts = {}) {
 
     let pending = [];   // alle gewählten Dateien in Reihenfolge
     async function addFiles(fs) {
-      const vids = fs.filter((f) => f.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|avi)$/i.test(f.name));
-      if (vids.length) toast('Videos werden nicht hochgeladen (zu groß) – bitte als Link/YouTube ablegen', 4000);
-      fs = fs.filter((f) => !vids.includes(f) && (/^(application\/pdf|image\/|audio\/)/.test(f.type) || /\.(pdf|jpe?g|png|webp|heic|mp3|m4a)$/i.test(f.name)));
-      if (!fs.length) return vids.length ? null : toast('Bitte PDF, Foto oder Audio wählen');
+      const max = info.upload_total_max || 500 * 1048576;
+      const tooBig = fs.filter((f) => f.size > max);
+      if (tooBig.length) {
+        toast(`Zu groß (höchstens ${Math.round(max / 1048576)} MB): ` + tooBig.map((f) => `${f.name} (${Math.round(f.size / 1048576)} MB)`).join(', ')
+          + (tooBig.some(isVideo) ? ' – Tipp: Video kürzen oder in 720p aufnehmen' : ''), 7000);
+      }
+      const odd = fs.filter((f) => !tooBig.includes(f) && !isVideo(f) && !(/^(application\/pdf|image\/|audio\/)/.test(f.type) || /\.(pdf|jpe?g|png|webp|heic|mp3|m4a)$/i.test(f.name)));
+      if (odd.length) toast('Nicht unterstützt: ' + odd.map((f) => f.name).join(', ') + ' (PDF, Foto, Audio, Video)', 5000);
+      fs = fs.filter((f) => !tooBig.includes(f) && !odd.includes(f));
+      if (!fs.length) return null;
+      // nur Videos gewählt und Kategorie noch nicht angepasst → Lernvideo vorschlagen
+      if (videoCat && fs.every(isVideo) && !state.entries.length && state.cat !== videoCat && !opts.folder) {
+        state.cat = videoCat; state.folder = ''; gCat.value = videoCat; fillFolders();
+      }
       pending.push(...fs);
       regroup();
     }
@@ -430,7 +441,7 @@ export async function uploadDialog(files = [], opts = {}) {
     function newEntry(fs) {
       const f = fs[0];
       const kind = f.type.startsWith('image/') ? 'image' : f.type === 'application/pdf' || /\.pdf$/i.test(f.name) ? 'pdf'
-        : 'audio';
+        : isVideo(f) ? 'video' : 'audio';
       const title = titleFromName(f.name);
       return {
         files: fs, kind, title, cat: state.cat, instrument: opts.instrument ?? CAT_INSTRUMENT[state.cat] ?? last.instrument ?? '',
@@ -476,6 +487,14 @@ export async function uploadDialog(files = [], opts = {}) {
           e.text = texts.join('\n\n').slice(0, 20000);
           e.ocr = true;
           e.analysis = {};
+        } else if (e.kind === 'video') {
+          try {
+            const c = await videoFrame(e.files[0]);
+            e.thumb = await thumbFromCanvas(c);
+            e.thumbUrl = URL.createObjectURL(e.thumb);
+          } catch { /* Vorschau ist nur Beiwerk – z. B. HEVC am PC nicht abspielbar */ }
+          e.msg = `${Math.round(e.files[0].size / 1048576)} MB`;
+          e.analysis = {};
         } else {
           e.analysis = {};
         }
@@ -484,7 +503,7 @@ export async function uploadDialog(files = [], opts = {}) {
         if (g && !e.touched.inst && !opts.instrument && g.cat === state.cat) e.instrument = g.instrument;
         if (!e.touched.dance) e.dance = findDance(e.title + ' ' + (e.text || '').slice(0, 500)) || e.dance;
         if (!e.touched.tags) e.tags = autoTags(e.title, e.text, state.folder).join(', ');
-        e.msg = e.ocr ? (e.text ? '✓ Text erkannt' : 'kein Text erkannt') : '';
+        e.msg = e.ocr ? (e.text ? '✓ Text erkannt' : 'kein Text erkannt') : e.kind === 'video' ? e.msg : '';
       } catch (err) {
         e.analysis = { error: err.message };
         e.msg = '';
@@ -600,17 +619,25 @@ export async function uploadDialog(files = [], opts = {}) {
             }
             pages = imgs.length;
           }
-          const fd = new FormData();
-          fd.append('file', file, name);
-          if (e.thumb) fd.append('thumb', e.thumb, 'thumb.jpg');
-          fd.append('meta', JSON.stringify({
+          const meta = JSON.stringify({
             name, title: e.title.trim(), cat: state.cat, folder, instrument: e.instrument,
             dance: e.touched.dance ? e.dance : (state.dance || e.dance),
             tags: [...new Set((state.tags + ',' + e.tags).split(',').map((x) => x.trim()).filter(Boolean))].join(', '),
             text, pages, piece_uid: e.pieceUid || null, list_id: listId,
             author: state.author.trim(), source: state.source.trim(), rights: state.rights,
-          }));
-          const r = await xhrUpload(fd, (p) => { e.msg = `lädt hoch … ${Math.round(p * 100)} %`; draw(); });
+          });
+          const progress = (p) => { e.msg = `lädt hoch … ${Math.round(p * 100)} %`; draw(); };
+          let r;
+          const perRequest = (info.upload_max || 8 * 1048576) - 512 * 1024;   // Platz für Formulardaten
+          if (file.size + (e.thumb?.size || 0) <= perRequest) {
+            const fd = new FormData();
+            fd.append('file', file, name);
+            if (e.thumb) fd.append('thumb', e.thumb, 'thumb.jpg');
+            fd.append('meta', meta);
+            r = await xhrUpload(fd, progress);
+          } else {
+            r = await chunkedUpload(file, name, meta, e.thumb, Math.max(1048576, Math.min(8 * 1048576, perRequest - (e.thumb?.size || 0))), progress);
+          }
           e.status = 'ok';
           e.msg = r.exists ? '✓ war schon vorhanden' + (r.linked ? ' – wird jetzt auch in diesem Ordner gezeigt' : '') + (r.added ? ' – in die Mappe gelegt' : '') : '✓ hochgeladen';
           r.exists ? dup++ : ok++;
@@ -660,10 +687,55 @@ export async function uploadDialog(files = [], opts = {}) {
 
 const clean = (p) => p.split('/').map((x) => x.trim()).filter(Boolean).join('/');
 
-function xhrUpload(fd, onProgress) {
+const isVideo = (f) => f.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(f.name);
+
+/** Ein Standbild (nach ca. 1 s) aus einem Video als Canvas – für die Vorschau */
+function videoFrame(file) {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    const end = (fn, x) => { URL.revokeObjectURL(url); fn(x); };
+    v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+    const t = setTimeout(() => end(reject, new Error('Zeit')), 15000);
+    v.onerror = () => { clearTimeout(t); end(reject, new Error('nicht abspielbar')); };
+    v.onloadedmetadata = () => { v.currentTime = Math.min(1, (v.duration || 2) / 2); };
+    v.onseeked = () => {
+      clearTimeout(t);
+      const c = document.createElement('canvas');
+      c.width = v.videoWidth; c.height = v.videoHeight;
+      c.getContext('2d').drawImage(v, 0, 0);
+      end(resolve, c);
+    };
+  });
+}
+
+/** Große Datei in Stücken senden (jedes Stück unter der PHP-Grenze des Webspace); das letzte trägt Angaben und Vorschau */
+async function chunkedUpload(file, name, meta, thumb, chunkSize, onProgress) {
+  const token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const total = Math.ceil(file.size / chunkSize);
+  let r;
+  for (let i = 0; i < total; i++) {
+    const fd = new FormData();
+    fd.append('token', token); fd.append('index', i); fd.append('total', total); fd.append('size', file.size);
+    fd.append('chunk', file.slice(i * chunkSize, Math.min(file.size, (i + 1) * chunkSize)), 'chunk');
+    if (i === total - 1) { fd.append('meta', meta); if (thumb) fd.append('thumb', thumb, 'thumb.jpg'); }
+    for (let attempt = 1; ; attempt++) {   // kurze Netzaussetzer: Stück nochmal senden
+      try {
+        r = await xhrUpload(fd, (p) => onProgress((i + p) / total), 'upload_chunk');
+        break;
+      } catch (err) {
+        if (attempt >= 3 || /Berechtigung|zu groß|anmelden|neu starten/.test(err.message)) throw err;
+        await new Promise((ok) => setTimeout(ok, 2000 * attempt));
+      }
+    }
+  }
+  return r;
+}
+
+function xhrUpload(fd, onProgress, action = 'upload') {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
-    x.open('POST', 'api.php?a=upload');
+    x.open('POST', 'api.php?a=' + action);
     x.upload.onprogress = (ev) => ev.lengthComputable && onProgress(ev.loaded / ev.total);
     x.onload = () => {
       let d = {};

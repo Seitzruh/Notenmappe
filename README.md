@@ -30,6 +30,12 @@ Kurzfassung:
 - **Hochladen im Browser**: Foto mit dem Handy, PDF oder Bild. Mehrere Fotos werden zu einer PDF, und der
   „Scan-Look“ macht das Papier weiß. Titel, Tanzart und Instrument werden vorgeschlagen.
   Bitte gruppiert hochladen: Griffschrift und Noten in getrennten Durchgängen.
+- **Lernvideos hochladen und freigeben**: Ein Lehrer lädt z. B. mit dem iPhone aufgenommene Videos hoch
+  (MP4/MOV/WEBM, bis 500 MB je Datei, Kategorie „Lernvideo“). Er gibt seinem Schüler gezielt einzelne
+  Videos oder eine Mappe per Link frei. Der Schüler sieht nur diese, spult vor und zurück und braucht kein Konto.
+  Große Dateien werden automatisch in Stücken übertragen. Darum stört die Upload-Grenze des Webspace
+  (oft 10 MB) nicht. Ob eine Datei zu groß ist, prüft die App schon vor dem Hochladen.
+  Richtwert iPhone: 1080p ≈ 60 MB pro Minute, 720p ≈ 45 MB pro Minute.
 - **Stimmen & Fassungen**: Ein Stück kann mehrere Dateien haben (Griffschrift, Noten, Gitarre, Text, Video).
 - **Für Mitspieler freigeben**: Ein Link zur Mappe, gültig 1 Tag, 2/7/30 Tage oder unbegrenzt.
   Mitspieler wählen ihr Instrument und sehen jedes Stück mit ihrer Stimme, ohne Konto.

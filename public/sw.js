@@ -1,6 +1,6 @@
 // Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 // Notenmappe – Service Worker: App offline starten, gespeicherte Listen offline anzeigen.
-const SHELL = 'nm-shell-v30';
+const SHELL = 'nm-shell-v31';
 const API = 'nm-api';
 const FILES = 'nm-files';
 const THUMBS = 'nm-thumbs';

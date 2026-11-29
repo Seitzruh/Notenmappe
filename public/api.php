@@ -40,6 +40,7 @@ switch ($a) {
         $counts = [];
         $seenCat = [];
         foreach ($I->query('select uid, src, sha1 from files where parent is null') as $r) {
+            if (in_array($r['src'], hidden_srcs(), true)) continue;   // z. B. Lernvideos nur am PC
             $c = item_cat($r);
             if (isset($seenCat[$c][$r['sha1']]) || isset(hidden_keys()[$r['sha1']])) continue;
             $seenCat[$c][$r['sha1']] = 1;
@@ -68,8 +69,13 @@ switch ($a) {
         unset($s);
         // leere Standard-Kategorien nicht anzeigen, wenn es schon eine Sammlung gibt
         $sources = array_values(array_filter($sources, fn($s) => empty($s['virtual']) || $s['n'] > 0 || count($have) === 0 || in_array($s['key'], ALWAYS_CATS, true)));
-        // Quellen ohne Dateien auf diesem Server (z. B. Lernvideos am Webspace) ausblenden
-        $sources = array_values(array_filter($sources, fn($s) => !in_array($s['key'], hidden_srcs(), true)));
+        // Kategorien fürs Hochladen: alle (auch solche, deren Sammlung nur am PC liegt, z. B. Lernvideo)
+        $uploadCats = array_values(array_map(fn($s) => ['key' => $s['key'], 'label' => $s['label']],
+            array_filter($sources, fn($s) => !$s['alias'] && $s['key'] !== 'up')));
+        // Quellen ohne Dateien auf diesem Server (z. B. Lernvideos am Webspace) ausblenden – außer es gibt Uploads darin
+        foreach ($sources as &$s) if (in_array($s['key'], hidden_srcs(), true) && $s['n'] > 0) $s['available'] = true;
+        unset($s);
+        $sources = array_values(array_filter($sources, fn($s) => !in_array($s['key'], hidden_srcs(), true) || $s['n'] > 0));
         $dances = [];
         $tags = [];
         foreach (array_merge($I->query('select uid, dance, tags from files')->fetchAll(), array_values(upload_rows())) as $r) {
@@ -103,7 +109,9 @@ switch ($a) {
             'others_lists' => others_lists(),
             'instruments' => INSTRUMENTS,
             'uploads' => count(array_filter(upload_rows(), fn($r) => $r['mtime'] >= time() - 30 * 86400)),   // „Neu hochgeladen“
-            'upload_max' => upload_limit(),
+            'upload_max' => upload_limit(),          // je Anfrage (größere Dateien gehen in Stücken)
+            'upload_total_max' => upload_total_max(), // je Datei insgesamt
+            'upload_cats' => $uploadCats,
         ]);
 
     // ----------------------------------------------------------- Struktur-Ansicht
@@ -362,6 +370,11 @@ switch ($a) {
     case 'upload':
         if (!user_can('upload')) json_out(['error' => 'Keine Berechtigung zum Hochladen'], 403);
         json_out(handle_upload());
+
+    // große Dateien (Videos) in Stücken: jedes Stück passt unter die PHP-Grenze des Webspace
+    case 'upload_chunk':
+        if (!user_can('upload')) json_out(['error' => 'Keine Berechtigung zum Hochladen'], 403);
+        json_out(handle_upload_chunk());
 
     case 'upload_delete':
         $f = get_file_by($p('uid'), null);
@@ -1187,27 +1200,74 @@ function upload_limit(): int
  * Hochladen (multipart): file = Datei (PDF/Bild/Audio/Video), thumb = Vorschaubild (JPEG, im Browser erzeugt),
  * meta = JSON {title, cat, instrument, dance, tags, text, pages, piece_uid, list_id, name}
  */
-function handle_upload(): array
+/** Größte erlaubte Datei (in Stücken hochgeladen): config 'upload_max_mb', Standard 500 MB */
+function upload_total_max(): int
+{
+    return (int)(cfg('upload_max_mb') ?? 500) * 1048576;
+}
+
+/**
+ * Ein Stück einer großen Datei annehmen (POST: token, index, total, size, chunk; beim letzten zusätzlich meta, thumb).
+ * Die Stücke werden in upload_dir()/tmp/<token>.part aneinandergehängt; nach dem letzten geht es weiter wie beim normalen Hochladen.
+ */
+function handle_upload_chunk(): array
+{
+    $token = (string)($_POST['token'] ?? '');
+    $index = (int)($_POST['index'] ?? -1);
+    $total = (int)($_POST['total'] ?? 0);
+    $size = (int)($_POST['size'] ?? 0);
+    if (!preg_match('/^[a-z0-9]{16,64}$/', $token) || $index < 0 || $total < 1 || $index >= $total || $size < 1)
+        json_out(['error' => 'Ungültiges Stück'], 400);
+    if ($size > upload_total_max()) json_out(['error' => 'Datei zu groß (höchstens ' . round(upload_total_max() / 1048576) . ' MB)'], 400);
+    $ch = $_FILES['chunk'] ?? null;
+    if (!$ch || ($ch['error'] ?? 1) !== UPLOAD_ERR_OK) json_out(['error' => 'Stück nicht empfangen (Fehler ' . ($ch['error'] ?? -1) . ')'], 400);
+    $dir = upload_dir() . '/tmp';
+    if (!is_dir($dir) && !@mkdir($dir, 0775, true)) json_out(['error' => 'Upload-Ordner kann nicht angelegt werden'], 500);
+    foreach (glob("$dir/*.part") ?: [] as $old) if (filemtime($old) < time() - 86400) @unlink($old);   // Abgebrochenes aufräumen
+    $part = "$dir/$token.part";
+    if ($index === 0) @unlink($part);
+    elseif (!is_file($part)) json_out(['error' => 'Upload unterbrochen – bitte neu starten'], 409);
+    $in = fopen($ch['tmp_name'], 'rb');
+    $out = fopen($part, 'ab');
+    if (!$in || !$out) json_out(['error' => 'Stück konnte nicht gespeichert werden'], 500);
+    stream_copy_to_stream($in, $out);
+    fclose($in);
+    fclose($out);
+    clearstatcache(true, $part);
+    if (filesize($part) > $size) { @unlink($part); json_out(['error' => 'Upload fehlerhaft – bitte neu starten'], 400); }
+    if ($index < $total - 1) return ['ok' => true, 'next' => $index + 1];
+    if (filesize($part) !== $size) { @unlink($part); json_out(['error' => 'Datei unvollständig angekommen – bitte neu starten'], 400); }
+    try {
+        return handle_upload($part);
+    } finally {
+        @unlink($part);
+    }
+}
+
+function handle_upload(?string $assembled = null): array
 {
     $U = udb();
     $meta = json_decode((string)($_POST['meta'] ?? '{}'), true) ?: [];
-    $fl = $_FILES['file'] ?? null;
+    $fl = $assembled !== null ? ['tmp_name' => $assembled, 'name' => (string)($meta['name'] ?? 'datei'), 'error' => UPLOAD_ERR_OK] : ($_FILES['file'] ?? null);
     if (!$fl || ($fl['error'] ?? 1) !== UPLOAD_ERR_OK) {
         $err = $fl['error'] ?? -1;
         json_out(['error' => in_array($err, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)
             ? 'Datei zu groß (höchstens ' . round(upload_limit() / 1048576) . ' MB)' : 'Keine Datei empfangen (Fehler ' . $err . ')'], 400);
     }
     $kinds = ['.pdf' => 'pdf', '.jpg' => 'image', '.png' => 'image', '.webp' => 'image', '.gif' => 'image',
-        '.mp3' => 'audio', '.m4a' => 'audio', '.wav' => 'audio', '.ogg' => 'audio'];   // keine Videos (zu groß für Webspace)
+        '.mp3' => 'audio', '.m4a' => 'audio', '.wav' => 'audio', '.ogg' => 'audio',
+        '.mp4' => 'video', '.m4v' => 'video', '.mov' => 'video', '.webm' => 'video'];
     $name = basename(str_replace('\\', '/', (string)($meta['name'] ?? $fl['name'])));
     $ext = strtolower('.' . pathinfo($name, PATHINFO_EXTENSION));
     if ($ext === '.jpeg') $ext = '.jpg';
-    if (!isset($kinds[$ext])) json_out(['error' => 'Dateityp ' . $ext . ' wird nicht unterstützt (PDF, Bild, Audio – keine Videos)'], 400);
+    if (!isset($kinds[$ext])) json_out(['error' => 'Dateityp ' . $ext . ' wird nicht unterstützt (PDF, Bild, Audio, Video MP4/MOV/WEBM)'], 400);
     $kind = $kinds[$ext];
     // Inhalt prüfen, nicht nur die Endung
     $head = (string)file_get_contents($fl['tmp_name'], false, null, 0, 16);
     if ($kind === 'pdf' && !str_starts_with($head, '%PDF')) json_out(['error' => 'Das ist keine gültige PDF-Datei'], 400);
     if ($kind === 'image' && @getimagesize($fl['tmp_name']) === false) json_out(['error' => 'Das Bild ist nicht lesbar'], 400);
+    if ($kind === 'video' && !(in_array(substr($head, 4, 4), ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'], true)
+            || str_starts_with($head, "\x1A\x45\xDF\xA3"))) json_out(['error' => 'Das ist keine lesbare Videodatei'], 400);
     $sha = sha1_file($fl['tmp_name']);
 
     $title = trim((string)($meta['title'] ?? '')) ?: make_heft_title($name);
@@ -1234,7 +1294,8 @@ function handle_upload(): array
     } else {
         $dir = upload_dir() . '/' . substr($sha, 0, 2);
         if (!is_dir($dir) && !@mkdir($dir, 0775, true)) json_out(['error' => 'Upload-Ordner kann nicht angelegt werden'], 500);
-        if (!move_uploaded_file($fl['tmp_name'], "$dir/$sha$ext")) json_out(['error' => 'Datei konnte nicht gespeichert werden'], 500);
+        $moved = $assembled !== null ? @rename($fl['tmp_name'], "$dir/$sha$ext") : move_uploaded_file($fl['tmp_name'], "$dir/$sha$ext");
+        if (!$moved) json_out(['error' => 'Datei konnte nicht gespeichert werden'], 500);
         $th = $_FILES['thumb'] ?? null;
         if ($th && ($th['error'] ?? 1) === UPLOAD_ERR_OK && @getimagesize($th['tmp_name'])) {
             @mkdir(upload_dir() . '/thumbs', 0775, true);
