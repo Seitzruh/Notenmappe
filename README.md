@@ -17,6 +17,7 @@ Kurzfassung:
 2. `Einrichten.bat`: Sammlungsordner, Anmeldung und Webspace angeben
 3. `Index aktualisieren.bat`: Sammlung einlesen (Originale bleiben unverändert)
 4. `Webspace aktualisieren.bat`: per FTP (oder SSH) hochladen, danach immer nur Geändertes
+5. Im Alltag: `Alles aktualisieren.bat` gleicht PC und Webspace in beide Richtungen ab
 
 ## Was die App kann
 
@@ -41,9 +42,16 @@ Kurzfassung:
   Mitspieler wählen ihr Instrument und sehen jedes Stück mit ihrer Stimme, ohne Konto.
 - **Offline speichern**: Eine Mappe wird aufs Gerät geladen und klappt auch ohne Netz.
 - **Benutzer**: Der Besitzer legt Mitspieler mit eigenen Mappen und Rechten an (Hochladen, Mappen der anderen sehen).
-- **🔒 Privat**: Gibst du z. B. einem Freund einen eigenen Zugang, soll er nicht alles sehen. Private Ordner
-  (samt Unterordnern) und Stücke sieht nur der Besitzer und, bei eigenen Uploads, wer sie hochgeladen hat.
-  Andere finden sie weder in der Suche noch in Ordnern oder Mappen und können sie auch nicht direkt abrufen.
+- **Abgleich mit dem PC, in beide Richtungen**: Deine Sammlung auf dem PC (z. B. in OneDrive) wird
+  eingelesen und auf den Webspace übertragen, danach immer nur Neues und Geändertes. Umgekehrt landen Noten
+  und Videos, die du unterwegs im Browser hochlädst, mit `Alles aktualisieren.bat` automatisch in deiner
+  Sammlung am PC, und zwar genau in dem Ordner, den du beim Hochladen gewählt hast. Verschieben und Umbenennen am PC
+  wird erkannt, Mappen und Favoriten bleiben erhalten. Deine Originale am PC werden nie gelöscht.
+- **🔒 Private Dateien, auch vor angemeldeten Benutzern geschützt**: Gibst du z. B. einem Freund einen
+  eigenen Zugang, soll er trotzdem nicht alles sehen. Private Ordner (samt Unterordnern) und Stücke sieht
+  nur der Besitzer und, bei eigenen Uploads, wer sie hochgeladen hat. **Kein anderer Benutzer sieht sie, auch
+  wenn er angemeldet ist.** Er findet sie weder in der Suche noch in Ordnern oder Mappen und kann sie auch nicht
+  direkt abrufen.
   Ob ein Stück privat bleibt, entscheidest du gleich beim Hochladen. Später schaltest du es im Detail
   eines Stücks oder in der Ordnerleiste um. Ein Freigabe-Link zeigt ein privates Stück trotzdem, denn das ist
   eine bewusste Einzelfreigabe (z. B. ein Lernvideo für einen Schüler, der gar keinen Zugang hat).
