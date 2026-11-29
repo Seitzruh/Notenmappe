@@ -148,7 +148,7 @@ function upload_row(array $u): array
 {
     return [
         'id' => -(int)$u['id'], 'uid' => 'up/' . $u['id'], 'src' => 'up', 'label' => 'Hochgeladen',
-        'relpath' => substr($u['sha1'], 0, 2) . '/' . $u['sha1'] . $u['ext'], 'folder' => ($u['folder'] ?? '') ?: 'Hochgeladen',
+        'relpath' => substr($u['sha1'], 0, 2) . '/' . $u['sha1'] . $u['ext'], 'folder' => ($u['folder'] ?? '') ?: ($u['cat'] ?: 'noten'),   // ohne Ordner: direkt im Hauptordner
         'name' => $u['name'], 'title' => $u['title'], 'ext' => $u['ext'], 'kind' => $u['kind'], 'size' => (int)$u['size'],
         'mtime' => strtotime($u['created'] . ' UTC') ?: time(), 'sha1' => $u['sha1'], 'pages' => $u['pages'],
         'width' => null, 'height' => null, 'meta_title' => null, 'meta_author' => null, 'meta_subject' => null,

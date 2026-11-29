@@ -259,7 +259,7 @@ function renderNav() {
     navItem('♫', 'Alle', null, { type: 'all' }),
     navItem('♥', 'Favoriten', I.stars || null, { type: 'stars' }),
     navItem('🕘', 'Zuletzt geöffnet', null, { type: 'recent' }),
-    I.uploads ? navItem('⬆', 'Hochgeladen', I.uploads, { type: 'uploads' }) : null,
+    I.uploads ? navItem('⬆', 'Neu hochgeladen', I.uploads, { type: 'uploads' }) : null,
     ...navSection('lists', 'Meine Mappen', h('button', { title: 'Neue Mappe', onclick: (e) => { e.stopPropagation(); newListDialog(); } }, '+'),
       I.lists.length ? I.lists.map((l) => navItem(off.has(String(l.id)) ? '⬇' : '☰', l.name, l.n, { type: 'list', id: String(l.id) }))
         : [h('div', { class: 'nav-i off' }, h('span', { class: 'ic' }), h('span', { class: 'lbl' }, 'noch keine – mit + anlegen'))]),
@@ -381,7 +381,7 @@ function viewTitle() {
   if (v.type === 'all') return 'Alle';
   if (v.type === 'stars') return 'Favoriten';
   if (v.type === 'recent') return 'Zuletzt geöffnet';
-  if (v.type === 'uploads') return 'Hochgeladen';
+  if (v.type === 'uploads') return 'Neu hochgeladen (30 Tage)';
   if (v.type === 'hidden') return 'Ausgeblendet (nur online)';
   if (v.type === 'src') return S.info.sources.find((s) => s.key === v.id)?.label || v.id;
   if (v.type === 'folder') return v.id.split('/').slice(1).join(' › ') || (S.info.sources.find((s) => s.key === v.id)?.label ?? v.id);

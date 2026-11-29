@@ -61,7 +61,7 @@ docs/             Anleitungen
 
 Am Server ist `_data/user.db` (Mappen, Favoriten, Freigaben, Benutzer) führend. Das gilt auch für
 `_data/uploads/` (im Browser hochgeladene Noten). `Alles aktualisieren.bat` holt hochgeladene Noten in die
-Sammlung am PC (`<Hauptordner>\<Ordner>\<Titel>`, ohne Ordner `<Hauptordner>\Hochgeladen`); nach dem nächsten
+Sammlung am PC (in den Ordner, der beim Hochladen gewählt wurde); nach dem nächsten
 Hochladen hängt die App Mappen, Favoriten und Korrekturen auf die eingelesene Datei um. Das Hochladen vom PC überschreibt beides nicht
 (außer mit `--userdb`).
 

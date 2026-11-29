@@ -3,7 +3,7 @@
 
 Ablauf beim Aktualisieren ("Alles aktualisieren.bat"):
   1. dieses Skript   – legt jede hochgeladene Datei in den passenden Sammlungsordner:
-                       <Hauptordner>\\<gewählter Ordner>\\<Titel>.pdf  (ohne Ordner: <Hauptordner>\\Hochgeladen)
+                       <Hauptordner>\\<gewählter Ordner>\\<Titel>.pdf  – genau dort, wo es in der App einsortiert ist
   2. Einlesen        – nimmt sie in den Index auf
   3. Hochladen       – danach hängt die App am Server Mappen, Favoriten, Korrekturen usw. auf die
                        eingelesene Datei um und entfernt den Upload (public/stimmen.php: adopt_uploads)
@@ -65,8 +65,8 @@ def target_for(u, sources):
     src = sources.get(cat)
     if not src:
         return None, cat
-    sub = segs[1:] or ['Hochgeladen']
-    return Path(src['path']).joinpath(*[safe(s) for s in sub]), cat
+    # gewählter Ordner; „direkt in <Hauptordner>“ (oder alter Upload ohne Ordner) = oberste Ebene
+    return Path(src['path']).joinpath(*[safe(s) for s in segs[1:]]), cat
 
 
 def main():

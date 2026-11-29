@@ -102,7 +102,7 @@ switch ($a) {
             'rights' => pinfo_counts('rights'),
             'others_lists' => others_lists(),
             'instruments' => INSTRUMENTS,
-            'uploads' => count(upload_rows()),
+            'uploads' => count(array_filter(upload_rows(), fn($r) => $r['mtime'] >= time() - 30 * 86400)),   // „Neu hochgeladen“
             'upload_max' => upload_limit(),
         ]);
 
@@ -830,6 +830,8 @@ function search(callable $p): array
         foreach (upload_matches($uterms, (string)$scope) as [$r, $rk]) {
             if ($folder !== '' && $r['folder'] !== $folder && !str_starts_with($r['folder'], $folder . '/')) continue;
             if ($kinds && !in_array($r['kind'], $kinds, true)) continue;
+            // „Neu hochgeladen“: nur die letzten 30 Tage – sonst gehören Uploads einfach in ihren Ordner
+            if ($special === 'uploads' && $r['mtime'] < time() - 30 * 86400) continue;
             $add($r, $rk, null);
         }
     }
@@ -1221,7 +1223,7 @@ function handle_upload(): array
         // schon vorhanden: zusätzlich im gewählten Ordner zeigen (Verknüpfung wie bei gelöschten Dubletten)
         $folder = clean_folder((string)($meta['folder'] ?? ''));
         if ($folder !== '' && ($exists['folder'] ?? '') !== $folder) {
-            if (($exists['src'] ?? '') === 'up' && in_array($exists['folder'], ['', 'Hochgeladen'], true)) {
+            if (($exists['src'] ?? '') === 'up' && in_array($exists['folder'], ['', 'Hochgeladen', $exists['cat']], true)) {
                 $U->prepare('update uploads set folder=? where id=?')->execute([$folder, $exists['upload_id']]);
             } elseif (empty($exists['parent'])) {
                 $U->prepare('insert or ignore into merged(sha1, keeper_uid, removed_uid, removed_folder, removed_name, at)

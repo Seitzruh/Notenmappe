@@ -139,7 +139,7 @@ Android: Menü ⋮). Danach startet die Notenmappe wie eine App.
 | Was | Wie |
 |---|---|
 | Neue Noten am PC in die Ordner gelegt | **`Alles aktualisieren.bat`** (oder einzeln: `Index aktualisieren.bat`, dann `Webspace aktualisieren.bat`) |
-| Unterwegs ein Stück dazu | In der App **⬆ Hochladen** (Foto oder PDF) – kein PC nötig. Beim nächsten `Alles aktualisieren.bat` landet es auch in deiner Sammlung am PC: im gewählten Ordner, sonst in `<Hauptordner>\Hochgeladen`. Mappen und Favoriten bleiben erhalten |
+| Unterwegs ein Stück dazu | In der App **⬆ Hochladen** (Foto oder PDF) – kein PC nötig. Beim nächsten `Alles aktualisieren.bat` landet es auch in deiner Sammlung am PC: in dem Ordner, den du beim Hochladen gewählt hast. Online steht es ebenfalls gleich in diesem Ordner; „Neu hochgeladen“ zeigt nur die letzten 30 Tage. Mappen und Favoriten bleiben erhalten |
 | Ordner umbenennen, verschieben, löschen | **Am PC** in den Sammlungsordnern (nicht per FTP am Server – das würde beim nächsten Hochladen wieder rückgängig gemacht), dann `Alles aktualisieren.bat`. Umbenennen/Verschieben behält Mappen und Favoriten |
 | Mitspieler einladen | In der App unter Benutzer anlegen, oder eine Mappe per Link freigeben (1 Tag bis unbegrenzt) |
 | Neuer Hauptordner | Am PC einen neuen Unterordner anlegen und `Einrichten.bat` erneut starten (Schritt 2), oder in der App beim Hochladen „+ neuer Hauptordner …“ |
