@@ -34,6 +34,8 @@ switch ($a) {
     case 'info':
         // Uploads, die inzwischen in der Sammlung am PC liegen, übernehmen (siehe adopt_uploads)
         try { adopt_uploads(); } catch (Throwable $e) { if (udb()->inTransaction()) udb()->rollBack(); error_log('adopt_uploads: ' . $e->getMessage()); }
+        // am PC verschobene/umbenannte Dateien: Angaben an den neuen Pfad hängen (siehe relink_moved)
+        try { relink_if_needed(); } catch (Throwable $e) { if (udb()->inTransaction()) udb()->rollBack(); error_log('relink_moved: ' . $e->getMessage()); }
         $meta = [];
         foreach ($I->query('select key, value from meta') as $r) $meta[$r['key']] = $r['value'];
         $sources = json_decode($meta['sources'] ?? '[]', true);
@@ -374,6 +376,15 @@ switch ($a) {
     case 'upload':
         if (!user_can('upload')) json_out(['error' => 'Keine Berechtigung zum Hochladen'], 403);
         json_out(handle_upload());
+
+    // Nachziehen nach Verschieben: ?a=relink&dry=1 zeigt nur an, ?a=relink hängt um, ?a=relink&last=1 letzter Lauf
+    case 'relink':
+        if (!is_owner()) json_out(['error' => 'Nur der Besitzer'], 403);
+        if ($p('last')) {
+            $U->exec('create table if not exists relink_state(key text primary key, value text)');
+            json_out(json_decode((string)$U->query("select value from relink_state where key='last'")->fetchColumn() ?: '{}', true) ?: []);
+        }
+        json_out(relink_moved((bool)$p('dry', false)));
 
     // privat / für alle sichtbar: Datei (kind=file, h=sha1) oder Ordner (kind=folder, path)
     case 'private_set':

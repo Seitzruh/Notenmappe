@@ -658,4 +658,131 @@ function heft_parts(array $parent): array
     return $q->fetchAll();
 }
 
+/**
+ * Nachziehen nach Verschieben/Umbenennen am PC: Angaben in user.db, die am Pfad (uid) hängen,
+ * auf den neuen Pfad derselben Datei (gleicher Inhalt = gleicher Schlüssel sha1 bzw. sha1#seite) umhängen.
+ * Löscht nie etwas: ohne Treffer (Datei wirklich gelöscht, Quelle gerade nicht erreichbar) bleibt alles stehen.
+ * Privat gestellte Ordner ('d:<pfad>'): Inhalt wird gemerkt (private_snap); ist der Ordner weg, wird er
+ * dorthin umgehängt, wo die Mehrzahl seiner Dateien jetzt liegt.
+ * $dry = Probelauf: nur berichten, nichts ändern.
+ */
+function relink_moved(bool $dry = false): array
+{
+    $U = udb();
+    $I = idx();
+    $U->exec('create table if not exists private_snap(folder text, sha1 text, rel text, primary key(folder, sha1, rel))');
+    $exists = $I->prepare('select 1 from files where uid=?');
+    $byKey = $I->prepare("select uid, name from files where key=? and src<>'up' order by id");
+    $memo = [];
+    $find = function (string $uid, ?string $key) use ($exists, $byKey, &$memo): ?string {
+        if ($uid === '' || !$key || str_starts_with($uid, 'up/')) return null;
+        $mk = $uid . "\n" . $key;
+        if (array_key_exists($mk, $memo)) return $memo[$mk];
+        $exists->execute([$uid]);
+        if ($exists->fetchColumn()) return $memo[$mk] = null;          // liegt noch am alten Platz
+        $byKey->execute([$key]);
+        $rows = $byKey->fetchAll();
+        if (!$rows) return $memo[$mk] = null;                            // nicht (mehr) im Index
+        $name = basename(explode('#', $uid, 2)[0]);                      // bei mehreren Kopien: gleicher Dateiname zuerst
+        foreach ($rows as $r) if ($r['name'] === $name) return $memo[$mk] = $r['uid'];
+        return $memo[$mk] = $rows[0]['uid'];
+    };
+    $report = ['dry' => $dry, 'n' => 0, 'tables' => [], 'moved' => [], 'private' => [], 'private_lost' => []];
+    $tables = [['overrides', 'uid', 'sha1'], ['pinfo', 'uid', 'sha1'], ['list_items', 'uid', 'sha1'],
+        ['stars', 'uid', 'sha1'], ['recent', 'uid', 'sha1'], ['ratings', 'uid', 'key'], ['hidden', 'uid', 'key'],
+        ['merged', 'keeper_uid', 'sha1']];
+    if (!$dry) $U->beginTransaction();
+    try {
+        foreach ($tables as [$t, $uc, $kc]) {
+            $upd = $U->prepare("update or ignore $t set $uc=? where rowid=?");
+            $n = 0;
+            foreach ($U->query("select rowid as rid, $uc as u, $kc as k from $t")->fetchAll() as $r) {
+                $new = $find((string)$r['u'], $r['k'] !== null ? (string)$r['k'] : null);
+                if ($new === null) continue;
+                $n++;
+                $report['moved'][(string)$r['u']] = $new;
+                if (!$dry) $upd->execute([$new, $r['rid']]);
+            }
+            if ($n) $report['tables'][$t] = $n;
+        }
+
+        // privat gestellte Ordner
+        $hasFolder = $I->prepare("select 1 from files where src<>'up' and (folder=? or substr(folder, 1, ?)=?) limit 1");
+        $inFolder = $I->prepare("select sha1, folder from files where parent is null and src<>'up' and (folder=? or substr(folder, 1, ?)=?)");
+        $where = $I->prepare("select distinct folder from files where sha1=? and parent is null and src<>'up'");
+        foreach ($U->query("select key, user from private where key like 'd:%'")->fetchAll() as $pr) {
+            $path = substr($pr['key'], 2);
+            $args = [$path, strlen($path) + 1, $path . '/'];
+            $hasFolder->execute($args);
+            if ($hasFolder->fetchColumn()) {                                 // Ordner gibt es: Inhalt merken
+                if ($dry) continue;
+                $U->prepare('delete from private_snap where folder=?')->execute([$path]);
+                $ins = $U->prepare('insert or ignore into private_snap(folder, sha1, rel) values(?,?,?)');
+                $inFolder->execute($args);
+                foreach ($inFolder->fetchAll() as $f) $ins->execute([$path, $f['sha1'], substr($f['folder'], strlen($path))]);
+                continue;
+            }
+            $snap = $U->prepare('select sha1, rel from private_snap where folder=?');
+            $snap->execute([$path]);
+            $snap = $snap->fetchAll();
+            if (!$snap) continue;                                            // nie im Index gesehen (z. B. nur Uploads)
+            $votes = [];
+            foreach ($snap as $s) {
+                $where->execute([$s['sha1']]);
+                foreach ($where->fetchAll(PDO::FETCH_COLUMN) as $fd) {
+                    $rel = (string)$s['rel'];
+                    if ($rel !== '' && !str_ends_with($fd, $rel)) continue;
+                    $root = $rel === '' ? $fd : substr($fd, 0, -strlen($rel));
+                    $votes[$root] = ($votes[$root] ?? 0) + 1;
+                }
+            }
+            arsort($votes);
+            $best = array_key_first($votes);
+            if ($best === null || $votes[$best] * 2 <= count($snap)) {      // keine klare Mehrheit → nicht raten
+                $report['private_lost'][] = $path;
+                continue;
+            }
+            $report['private'][$path] = $best;
+            if ($dry) continue;
+            $U->prepare("insert or ignore into private(key, user, at) values(?,?,datetime('now'))")
+                ->execute(['d:' . $best, $pr['user']]);
+            $U->prepare('delete from private where key=?')->execute([$pr['key']]);
+            $U->prepare('update private_snap set folder=? where folder=?')->execute([$best, $path]);
+        }
+        if (!$dry) $U->commit();
+    } catch (Throwable $e) {
+        if (!$dry && $U->inTransaction()) $U->rollBack();
+        throw $e;
+    }
+    if (!$dry) private_rules(true);
+    $report['n'] = count($report['moved']);
+    return $report;
+}
+
+/** Stempel für relink_if_needed: Index-Datei und Liste der privaten Ordner */
+function relink_stamp(): string
+{
+    $dk = udb()->query("select key from private where key like 'd:%' order by key")->fetchAll(PDO::FETCH_COLUMN);
+    $f = (string)cfg('index_db');
+    $built = (string)idx()->query("select value from meta where key='built_at'")->fetchColumn();
+    $paths = implode(',', idx()->query('select count(*), total(length(uid)), max(id) from files')->fetch(PDO::FETCH_NUM));
+    return @filemtime($f) . '|' . @filesize($f) . '|' . $built . '|' . $paths . '|' . md5(implode("\n", $dk));
+}
+
+/** relink_moved nur, wenn sich der Index oder die privaten Ordner seit dem letzten Lauf geändert haben */
+function relink_if_needed(): ?array
+{
+    $U = udb();
+    $U->exec('create table if not exists relink_state(key text primary key, value text)');
+    $old = $U->query("select value from relink_state where key='stamp'")->fetchColumn();
+    if ($old === relink_stamp()) return null;
+    $r = relink_moved();
+    $U->prepare("insert or replace into relink_state(key, value) values('stamp', ?)")->execute([relink_stamp()]);
+    $U->prepare("insert or replace into relink_state(key, value) values('last', ?)")
+        ->execute([json_encode(['at' => date('Y-m-d H:i:s')] + ['moved' => array_slice($r['moved'], 0, 300, true)] + $r, JSON_UNESCAPED_UNICODE)]);
+    if ($r['n'] || $r['private'] || $r['private_lost'])
+        error_log('relink_moved: ' . json_encode(array_diff_key($r, ['moved' => 1]), JSON_UNESCAPED_UNICODE));
+    return $r;
+}
+
 require_once __DIR__ . '/stimmen.php';
