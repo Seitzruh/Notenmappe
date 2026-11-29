@@ -106,7 +106,13 @@ was gebraucht wird, Claude Code setzt es um, ausprobieren, nachbessern.
 
 ## Mitmachen
 
-**Pull Requests sind herzlich willkommen!** Fehlerberichte, Verbesserungsvorschläge und neue Ideen gerne als
+**💡 Du hast eine Idee oder einen Fehler gefunden?** Schreib es uns einfach in deinen eigenen Worten über
+**[dieses Formular](https://docs.google.com/forms/d/e/1FAIpQLSdO3_UJC3hp2OEoyZqXlJ3u_i2mNfj5Z_JsMF9chBybWgAHaA/viewform)**.
+Du brauchst kein Konto und keine Technikkenntnisse. Wir lesen jede Einsendung und setzen gute Ideen mit Claude Code um.
+Den Link findest du auch in der App unter „ⓘ Über die Notenmappe“.
+
+**Pull Requests sind herzlich willkommen!** Wer selbst programmiert (gern auch mit Claude Code, die Projektregeln stehen
+in [`CLAUDE.md`](CLAUDE.md)), schickt einen Pull Request. Fehlerberichte gehen auch als
 [Issue](https://github.com/Seitzruh/Notenmappe/issues). Hinweise für Änderungen:
 
 - Die Oberfläche ist auf Deutsch und soll für Musiker ohne Technikkenntnisse verständlich bleiben.

@@ -811,6 +811,8 @@ const addFromDetail = async (uids) => { if (await addToListDialog(uids)) closeDe
  */
 const ORIGIN_URL = 'https://github.com/Seitzruh/Notenmappe';
 const SOURCE_URL = ORIGIN_URL;   // veränderte Fassung: hier den eigenen Quellcode eintragen
+// Ideen und Fehler an das Ursprungsprojekt (Google-Formular, ohne Konto) – veränderte Fassung: eigenes Formular eintragen
+const FEEDBACK_URL = 'https://docs.google.com/forms/d/e/1FAIpQLSdO3_UJC3hp2OEoyZqXlJ3u_i2mNfj5Z_JsMF9chBybWgAHaA/viewform';
 function aboutDialog() {
   const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
   return dialog((done) => [
@@ -820,6 +822,8 @@ function aboutDialog() {
       '. Jeder darf sie verwenden, weitergeben und verändern. Veränderte Fassungen müssen frei bleiben und auf das Ursprungsprojekt verweisen.'),
     h('p', {}, 'Ursprungsprojekt, Anleitung und Quellcode: ', link(ORIGIN_URL, ORIGIN_URL.replace('https://', ''))),
     SOURCE_URL !== ORIGIN_URL ? h('p', {}, 'Quellcode dieser Fassung: ', link(SOURCE_URL, SOURCE_URL.replace('https://', ''))) : null,
+    h('p', {}, h('a', { class: 'btn', href: FEEDBACK_URL, target: '_blank', rel: 'noopener' }, '💡 Idee oder Fehler melden'),
+      ' – in eigenen Worten, ohne Konto.'),
     h('p', { class: 'hint' }, 'Die Lizenz gilt für das Programm, nicht für die Noten – die gehören ihren Rechteinhabern.'),
     h('div', { class: 'btns' }, h('button', { class: 'btn primary', onclick: () => done(null) }, 'Schließen')),
   ]);
