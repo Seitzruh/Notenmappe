@@ -64,7 +64,7 @@ function piece_rows(string $piece): array
         // automatisch erkannte Heft-Stücke gelten nicht, wenn es ein eigenes Inhaltsverzeichnis gibt
         if (!empty($r['parent']) && ($r['part_src'] ?? '') !== 'eigen' && isset(user_tocs()[$r['sha1']])) continue;
         $k = $r['key'] ?? $r['sha1'];
-        if (isset($seen[$k])) continue;
+        if (isset($seen[$k]) || private_for_me($r)) continue;   // private Stimmen anderer nicht zeigen
         $seen[$k] = 1;
         $out[] = $r;
     }
@@ -278,11 +278,18 @@ function all_folders(): array
         for ($i = 1; $i <= count($segs); $i++) $by[implode('/', array_slice($segs, 0, $i))]['n']++;
     }
     foreach (upload_rows() as $r) {
-        if ($r['folder'] === 'Hochgeladen') continue;
+        if ($r['folder'] === 'Hochgeladen' || private_for_me($r)) continue;
         $ensure($r['folder']);
         $segs = explode('/', $r['folder']);
         for ($i = 1; $i <= count($segs); $i++) $by[implode('/', array_slice($segs, 0, $i))]['n']++;
     }
+    // private Ordner: für andere weglassen, für Besitzer markieren
+    foreach ($by as $p => &$f) {
+        $u = private_folder_owner($p);
+        if ($u !== null && !is_owner() && $u !== ukey()) { unset($by[$p]); continue; }
+        $f['private'] = isset(private_rules()['d'][$p]) ? 1 : ($u !== null ? 2 : 0);   // 1 = selbst privat, 2 = über Elternordner
+    }
+    unset($f);
     $out = array_values($by);
     usort($out, fn($a, $b) => strcasecmp($a['path'], $b['path']));
     return $out;

@@ -6,6 +6,7 @@ require __DIR__ . '/lib.php';
 
 $share = $_GET['t'] ?? null;
 if ($share !== null) {
+    $GLOBALS['NM_SHARE'] = true;   // Freigabe-Link: auch private Stücke (bewusst freigegeben)
     $s = udb()->prepare("select * from shares where token=? and (expires is null or expires > datetime('now'))");
     $s->execute([$share]);
     $sh = $s->fetch();
@@ -55,6 +56,10 @@ if (!$file && ($u = upload_by_sha($h)) && ($up = upload_path($u))) {
     $path = $up;
 }
 if (!$file) {
+    http_response_code(404);
+    exit('Datei nicht gefunden.');
+}
+if ($share === null && private_for_me($file)) {
     http_response_code(404);
     exit('Datei nicht gefunden.');
 }

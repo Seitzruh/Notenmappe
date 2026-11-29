@@ -324,7 +324,7 @@ async function renderTree() {
           }
           if (hasKids) { S.open.add(f.path); localStorage.setItem('nm.open', JSON.stringify([...S.open])); }
           setView({ type: 'folder', id: f.path });
-        } }, label),
+        } }, label, f.private === 1 ? h('span', { class: 'lock', title: 'Privat – nur für dich' }, ' 🔒') : null),
         h('span', { class: 'n' }, f.n)));
       if (hasKids && open) walk(f.path, depth + 1);
     }
@@ -451,6 +451,22 @@ function renderHead() {
   $('viewActions').replaceChildren(...acts);
 }
 
+/** Ordner privat / für alle sichtbar (nur der Besitzer; gilt für alles darin, auch Unterordner) */
+function folderPrivateBtn(path) {
+  if (!S.info.owner || !S.info.auth) return null;
+  const f = (S.folders || []).find((x) => x.path === path);
+  if (f?.private === 2) return h('span', { class: 'hint', title: 'Ein übergeordneter Ordner ist privat' }, '🔒 liegt in privatem Ordner');
+  const on = f?.private === 1;
+  return h('button', { class: 'btn sm', title: on ? 'Wieder für alle Benutzer sichtbar machen'
+    : 'Nur du siehst diesen Ordner samt Unterordnern – andere Benutzer nicht. Freigabe-Links gehen trotzdem.',
+  onclick: async () => {
+    await api('private_set', {}, { kind: 'folder', path, on: !on });
+    toast(on ? 'Ordner ist wieder für alle sichtbar' : '🔒 Ordner ist jetzt privat – nur du siehst ihn');
+    S.folders = await api('folders');
+    renderTree(); renderFolderBar(); refresh();
+  } }, on ? '🔓 Für alle sichtbar machen' : '🔒 Privat');
+}
+
 // Ordneransicht: Pfad zum Anklicken (Alle › Griffschrift › … ), eine Ebene höher, Unterordner
 function renderFolderBar() {
   let bar = $('folderBar');
@@ -476,7 +492,8 @@ function renderFolderBar() {
     h('div', { class: 'crumbs' }, h('button', { class: 'btn sm', title: 'Eine Ebene höher', onclick: () => setView(up) }, '⬆ Ebene höher'), ...crumbs),
     h('div', { class: 'crumbs' },
       S.info.can_upload ? h('button', { class: 'btn sm', title: 'Noten in diesen Ordner hochladen', onclick: () => startUpload([], { folder: v.id }) }, '⤒ Hier hochladen') : null,
-      S.info.can_upload ? h('button', { class: 'btn sm', title: 'Neuen Unterordner anlegen', onclick: () => newSubfolder(v.id) }, '+ Unterordner') : null),
+      S.info.can_upload ? h('button', { class: 'btn sm', title: 'Neuen Unterordner anlegen', onclick: () => newSubfolder(v.id) }, '+ Unterordner') : null,
+      folderPrivateBtn(v.id)),
     subs.length ? h('div', { class: 'subfolders' }, h('span', { class: 'muted' }, 'Unterordner:'),
       ...subs.map((f) => h('button', { class: 'chip', onclick: () => setView({ type: 'folder', id: f.path }) }, '📁 ' + f.name, h('small', {}, f.n)))) : null,
   ].filter(Boolean));
@@ -614,6 +631,7 @@ function rowNode(it, i, list) {
     h('span', { class: 'badge k-' + (it.cat || it.src) }, it.label || ''),
     it.instrument && !CAT_INST_IMPLIED[it.cat]?.includes(it.instrument) ? h('span', { class: 'badge inst' }, it.instrument) : null,
     it.upload ? h('span', { class: 'badge up', title: 'Im Browser hochgeladen' }, '⬆') : null,
+    it.private ? h('span', { class: 'badge', title: 'Privat – andere Benutzer sehen das nicht' }, '🔒') : null,
     it.rights === 'frei' ? h('span', { class: 'badge free', title: 'Frei von Rechten Dritter' }, '✓ frei') : null,
     it.dance ? h('span', { class: 'badge' }, it.dance) : null,
     it.rating ? h('span', { class: 'rating-mini', title: `Deine Bewertung: ${it.rating} von 5` }, '★'.repeat(it.rating)) : null,
@@ -930,6 +948,13 @@ async function openDetail(it) {
         await loadInfo();
         showList();
       } }, '➖ Aus Mappe entfernen') : null,
+      (S.info.owner || f.can_delete) && S.info.auth && f.kind !== 'text' ? h('button', { class: 'btn',
+        title: f.private ? 'Wieder für alle Benutzer sichtbar machen' : 'Nur du (und der Besitzer) siehst dieses Stück – Freigabe-Links gehen trotzdem',
+        onclick: async () => {
+          await api('private_set', {}, { uid: f.uid, h: f.key || f.sha1, on: !f.private });
+          toast(f.private ? 'Wieder für alle sichtbar' : '🔒 Jetzt privat');
+          refresh(); openDetail(it);
+        } }, f.private ? '🔓 Für alle sichtbar machen' : '🔒 Privat') : null,
       f.can_delete ? h('button', { class: 'btn danger', title: 'Hochgeladene Datei vom Server löschen', onclick: () => deleteUpload(f) }, '🗑 Datei löschen') : null,
       S.info.owner && !f.upload ? h('button', { class: 'btn', title: f.hidden ? 'Wieder in der App zeigen' : 'Nur in der App ausblenden – das Original am PC bleibt',
         onclick: () => hideItems([f.uid], !f.hidden) }, f.hidden ? '👁 Wieder zeigen' : '🙈 Ausblenden') : null),

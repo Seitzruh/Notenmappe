@@ -41,6 +41,12 @@ Kurzfassung:
   Mitspieler wählen ihr Instrument und sehen jedes Stück mit ihrer Stimme, ohne Konto.
 - **Offline speichern**: Eine Mappe wird aufs Gerät geladen und klappt auch ohne Netz.
 - **Benutzer**: Der Besitzer legt Mitspieler mit eigenen Mappen und Rechten an (Hochladen, Mappen der anderen sehen).
+- **🔒 Privat**: Gibst du z. B. einem Freund einen eigenen Zugang, soll er nicht alles sehen. Private Ordner
+  (samt Unterordnern) und Stücke sieht nur der Besitzer und, bei eigenen Uploads, wer sie hochgeladen hat.
+  Andere finden sie weder in der Suche noch in Ordnern oder Mappen und können sie auch nicht direkt abrufen.
+  Ob ein Stück privat bleibt, entscheidest du gleich beim Hochladen. Später schaltest du es im Detail
+  eines Stücks oder in der Ordnerleiste um. Ein Freigabe-Link zeigt ein privates Stück trotzdem, denn das ist
+  eine bewusste Einzelfreigabe (z. B. ein Lernvideo für einen Schüler, der gar keinen Zugang hat).
 
 ## Aufbau
 
@@ -82,6 +88,24 @@ Hochladen hängt die App Mappen, Favoriten und Korrekturen auf die eingelesene D
 
 Enthaltene Bibliotheken: [PDF.js](https://mozilla.github.io/pdf.js/) und [Tesseract.js](https://tesseract.projectnaptha.com/)
 (beide Apache-2.0) in `public/vendor/`.
+
+## Entstehung: 100 % mit Claude Code
+
+Die Notenmappe wurde **vollständig mit [Claude Code](https://claude.com/claude-code)** erstellt, dem
+KI-Programmierwerkzeug von Anthropic. Das betrifft den ganzen Code, die Skripte und die Anleitungen. Die Ideen,
+Anforderungen und Tests kommen von Musikern aus der Praxis. Programmiert wurde im Gespräch: beschreiben,
+was gebraucht wird, Claude Code setzt es um, ausprobieren, nachbessern.
+
+## Mitmachen
+
+**Pull Requests sind herzlich willkommen!** Fehlerberichte, Verbesserungsvorschläge und neue Ideen gerne als
+[Issue](https://github.com/Seitzruh/Notenmappe/issues). Hinweise für Änderungen:
+
+- Die Oberfläche ist auf Deutsch und soll für Musiker ohne Technikkenntnisse verständlich bleiben.
+- Kein Build-Schritt, keine weitere Datenbank: PHP + SQLite am Server, reines JavaScript im Browser.
+- Nach Änderungen an App-Dateien die Cache-Version in `public/sw.js` erhöhen.
+- Keine Noten, Datenbanken oder Zugangsdaten mitschicken (siehe `.gitignore`).
+- Beiträge stehen unter derselben Lizenz (AGPL-3.0-or-later, mit der Urheberangabe aus `NOTICE.md`).
 
 ## Lizenz
 

@@ -273,6 +273,7 @@ export async function uploadDialog(files = [], opts = {}) {
     tags: '',
     author: '', source: last.source ?? '', rights: last.rights ?? '',   // Komponist, Quelle, Rechte Dritter
     groupPhotos: last.groupPhotos ?? false,
+    private: last.private ?? false,    // 🔒 nur für mich (und den Besitzer)
     scanLook: last.scanLook ?? true,
     busy: false,
   };
@@ -392,6 +393,9 @@ export async function uploadDialog(files = [], opts = {}) {
         h('label', {}, 'Rechte Dritter', h('select', { onchange: (ev) => { state.rights = ev.target.value; } },
           ...[['', '? ungeklärt'], ['frei', '✓ frei von Rechten Dritter'], ['geschuetzt', '© geschützt']]
             .map(([v, l]) => h('option', { value: v, selected: v === state.rights }, l))))),
+      info.auth ? h('label', { class: 'up-opt up-private', title: 'Andere Benutzer (z. B. Freunde mit eigenem Zugang) sehen diese Stücke nicht. Freigabe-Links gehen trotzdem.' },
+        h('input', { type: 'checkbox', checked: state.private, onchange: (ev) => { state.private = ev.target.checked; } }),
+        info.owner ? ' 🔒 Privat – nur ich sehe diese Stücke' : ' 🔒 Privat – nur ich und der Besitzer sehen diese Stücke') : null,
       gPath,
       newRow);
     const help = h('details', { class: 'up-help' },
@@ -591,7 +595,7 @@ export async function uploadDialog(files = [], opts = {}) {
       const folder = clean(state.cat + '/' + state.folder);
       localStorage.setItem('nm.up.last', JSON.stringify({
         cat: state.cat, folder: state.folder, instrument: state.entries[0]?.instrument, listId: state.listId,
-        scanLook: state.scanLook, groupPhotos: state.groupPhotos, source: state.source, rights: state.rights,
+        scanLook: state.scanLook, groupPhotos: state.groupPhotos, source: state.source, rights: state.rights, private: state.private,
       }));
       let ok = 0, dup = 0;
       const items = [];
@@ -624,7 +628,7 @@ export async function uploadDialog(files = [], opts = {}) {
             dance: e.touched.dance ? e.dance : (state.dance || e.dance),
             tags: [...new Set((state.tags + ',' + e.tags).split(',').map((x) => x.trim()).filter(Boolean))].join(', '),
             text, pages, piece_uid: e.pieceUid || null, list_id: listId,
-            author: state.author.trim(), source: state.source.trim(), rights: state.rights,
+            author: state.author.trim(), source: state.source.trim(), rights: state.rights, private: state.private,
           });
           const progress = (p) => { e.msg = `lädt hoch … ${Math.round(p * 100)} %`; draw(); };
           let r;

@@ -110,6 +110,8 @@ function udb(): PDO
         // online ausgeblendete Stücke (Datei bleibt am PC/im Index) – Schlüssel: sha1 bzw. sha1#seite
         $db->exec("create table if not exists hidden(key text primary key, uid text, title text, user text default '',
             at text default current_timestamp)");
+        // privat: nur für den Besitzer und den, der es privat gestellt hat (key: 'f:<sha1>' Datei, 'd:<pfad>' Ordner)
+        $db->exec("create table if not exists private(key text primary key, user text default '', at text default current_timestamp)");
         // Angaben zum Stück: Komponist/Autor, Quelle (Bearbeiter, Sammlung), Rechte ('frei' | 'geschuetzt' | '' = ungeklärt)
         $db->exec("create table if not exists pinfo(uid text primary key, sha1 text, author text default '', source text default '',
             rights text default '', updated text default current_timestamp)");
@@ -131,6 +133,49 @@ function udb(): PDO
         }
     }
     return $db;
+}
+
+/** Privat gestellte Dateien und Ordner: ['f' => [sha1 => user], 'd' => [pfad => user]] */
+function private_rules(bool $reload = false): array
+{
+    static $r = null;
+    if ($r === null || $reload) {
+        $r = ['f' => [], 'd' => []];
+        foreach (udb()->query('select key, user from private') as $row) {
+            $r[$row['key'][0]][substr($row['key'], 2)] = (string)$row['user'];
+        }
+    }
+    return $r;
+}
+
+/** Ordner (oder ein übergeordneter) privat? Liefert den, der ihn privat gestellt hat, sonst null */
+function private_folder_owner(string $folder): ?string
+{
+    foreach (private_rules()['d'] as $p => $u) {
+        if ($folder === $p || str_starts_with($folder, $p . '/')) return $u;
+    }
+    return null;
+}
+
+/** Ist die Datei (oder ihr Ordner) privat – egal für wen? (für das 🔒 beim Besitzer) */
+function is_private(array $f): bool
+{
+    return isset(private_rules()['f'][$f['sha1'] ?? '']) || private_folder_owner((string)($f['folder'] ?? '')) !== null;
+}
+
+/**
+ * Für den angemeldeten Benutzer verborgen? Privat ist nur für den Besitzer und den sichtbar, der es privat
+ * gestellt hat. Freigabe-Links (bewusste Einzelfreigabe) sehen es trotzdem: $GLOBALS['NM_SHARE'].
+ */
+function private_for_me(array $f): bool
+{
+    if (!empty($GLOBALS['NM_SHARE']) || is_owner()) return false;
+    $me = ukey();
+    $r = private_rules();
+    $u = $r['f'][$f['sha1'] ?? ''] ?? null;
+    if ($u !== null && $u !== $me) return true;
+    $u = private_folder_owner((string)($f['folder'] ?? ''));
+    return $u !== null && $u !== $me;
 }
 
 /** Quellen aus dem Index, deren Dateien auf diesem Server fehlen (z. B. Lernvideos am Webspace) – werden ausgeblendet */
@@ -177,7 +222,8 @@ function start_session(): void
     if (session_status() === PHP_SESSION_NONE) {
         session_set_cookie_params([
             'lifetime' => 60 * 60 * 24 * 365,
-            'path' => dirname($_SERVER['SCRIPT_NAME']) === '/' ? '/' : dirname($_SERVER['SCRIPT_NAME']) . '/',
+            // unter Windows liefert dirname('/api.php') einen Backslash → vereinheitlichen
+            'path' => rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/') . '/',
             'httponly' => true,
             'samesite' => 'Lax',
             'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
@@ -458,6 +504,7 @@ function present(array $f, array $extra = []): array
         'upload' => $f['src'] === 'up',
         'can_delete' => can_delete_upload($f),
         'hidden' => isset(hidden_keys()[$f['key'] ?? $f['sha1']]),
+        'private' => is_private($f),
         'sha1' => $f['sha1'],
         'dup' => (int)$f['dup'],
         'key' => $f['key'] ?? $f['sha1'],

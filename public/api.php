@@ -41,12 +41,16 @@ switch ($a) {
         $seenCat = [];
         foreach ($I->query('select uid, src, sha1 from files where parent is null') as $r) {
             if (in_array($r['src'], hidden_srcs(), true)) continue;   // z. B. Lernvideos nur am PC
+            if (private_rules()['f'] || private_rules()['d']) {
+                if (!isset($folderOf)) $folderOf = array_column($I->query('select uid, folder from files where parent is null')->fetchAll(), 'folder', 'uid');
+                if (private_for_me(['sha1' => $r['sha1'], 'folder' => $folderOf[$r['uid']] ?? ''])) continue;
+            }
             $c = item_cat($r);
             if (isset($seenCat[$c][$r['sha1']]) || isset(hidden_keys()[$r['sha1']])) continue;
             $seenCat[$c][$r['sha1']] = 1;
             $counts[$c] = ($counts[$c] ?? 0) + 1;
         }
-        foreach (upload_rows() as $r) { $c = item_cat($r); $counts[$c] = ($counts[$c] ?? 0) + 1; }
+        foreach (upload_rows() as $r) { if (private_for_me($r)) continue; $c = item_cat($r); $counts[$c] = ($counts[$c] ?? 0) + 1; }
         // neue Installation ohne Index: Standard-Kategorien für hochgeladene Noten
         $have = array_column($sources, 'key');
         foreach (DEFAULT_CATS as $k => $l) if (!in_array($k, $have, true)) $sources[] = ['key' => $k, 'label' => $l, 'cat' => $k, 'virtual' => true];
@@ -138,7 +142,7 @@ switch ($a) {
         }
         foreach (upload_rows() as $r) if ($r['folder'] === $fo) $rows[] = $r;
         foreach ($rows as $f) {
-            if (isset(hidden_keys()[$f['key'] ?? $f['sha1']])) continue;
+            if (isset(hidden_keys()[$f['key'] ?? $f['sha1']]) || private_for_me($f)) continue;
             $n = isset(user_tocs()[$f['sha1']]) ? count(user_tocs()[$f['sha1']]) : (int)$f['nparts'];
             $out[] = present($f, ['nparts' => $n, 'star' => isset($stars[$f['sha1']]), 'linkedhere' => !empty($f['linkedhere'])]);
         }
@@ -183,7 +187,7 @@ switch ($a) {
 
     case 'file':
         $f = get_file_by($p('uid'), $p('h'));
-        if (!$f) json_out(['error' => 'nicht gefunden'], 404);
+        if (!$f || private_for_me($f)) json_out(['error' => 'nicht gefunden'], 404);
         $key = $f['key'] ?? $f['sha1'];
         $same = $I->prepare('select folder, uid from files where sha1=? and parent is null order by folder');
         $same->execute([$f['sha1']]);
@@ -370,6 +374,26 @@ switch ($a) {
     case 'upload':
         if (!user_can('upload')) json_out(['error' => 'Keine Berechtigung zum Hochladen'], 403);
         json_out(handle_upload());
+
+    // privat / für alle sichtbar: Datei (kind=file, h=sha1) oder Ordner (kind=folder, path)
+    case 'private_set':
+        $on = (bool)$p('on', true);
+        if ($p('kind') === 'folder') {
+            if (!is_owner()) json_out(['error' => 'Nur der Besitzer kann Ordner privat stellen'], 403);
+            $path = clean_folder((string)$p('path', ''));
+            if ($path === '') json_out(['error' => 'Ordner fehlt'], 400);
+            $key = 'd:' . $path;
+        } else {
+            $f = get_file_by($p('uid'), $p('h'));
+            if (!$f || private_for_me($f)) json_out(['error' => 'nicht gefunden'], 404);
+            // Besitzer: alles; andere: nur, was sie selbst hochgeladen haben
+            if (!is_owner() && !(($f['src'] ?? '') === 'up' && ($f['upload_user'] ?? '') === ukey()))
+                json_out(['error' => 'Privat stellen darf nur der Besitzer oder wer die Datei hochgeladen hat'], 403);
+            $key = 'f:' . $f['sha1'];
+        }
+        if ($on) $U->prepare('insert or replace into private(key, user) values(?, ?)')->execute([$key, ukey()]);
+        else $U->prepare('delete from private where key=?')->execute([$key]);
+        json_out(['ok' => true, 'private' => $on]);
 
     // große Dateien (Videos) in Stücken: jedes Stück passt unter die PHP-Grenze des Webspace
     case 'upload_chunk':
@@ -801,6 +825,7 @@ function search(callable $p): array
     $dfac = [];   // Tanzarten in der aktuellen Auswahl (ohne den Tanzart-Filter selbst) → nur passende anbieten
     $add = function (array $f, float $rk, ?string $snip, bool $facetOnly = false) use (&$dfac, &$bySha, $stars, $recent, $special, $dances, $tags, $pieceCount, $srcs, $minr, $pfOn, $hiddenK) {
         $key = $f['key'] ?? $f['sha1'];
+        if (private_for_me($f)) return;   // privat: nur Besitzer und wer es privat gestellt hat
         // ausgeblendete nur in der Ansicht „Ausgeblendet“
         if (isset($hiddenK[$key]) !== ($special === 'hidden')) return;
         if ($special === 'stars' && !isset($stars[$key])) return;
@@ -1119,6 +1144,7 @@ function list_items(int $id): array
             $f = get_file_by(null, $row['sha1']);
             if ($f) $U->prepare('update list_items set uid=? where id=?')->execute([$f['uid'], $row['id']]);
         }
+        if ($f && private_for_me($f)) continue;
         $base = $f ? present($f) : ['title' => $row['title'], 'missing' => true, 'uid' => $row['uid'], 'sha1' => $row['sha1']];
         $items[] = array_merge($base, [
             'item' => (int)$row['id'], 'done' => (bool)$row['done'], 'star' => (bool)$row['star'], 'note' => $row['note'],
@@ -1133,6 +1159,7 @@ function share_view(string $token): array
     $s->execute([$token]);
     $sh = $s->fetch();
     if (!$sh) json_out(['error' => 'Diese Freigabe ist abgelaufen oder existiert nicht.'], 404);
+    $GLOBALS['NM_SHARE'] = true;   // bewusste Freigabe: auch private Stücke zeigen
     udb()->prepare('update shares set hits=hits+1 where token=?')->execute([$token]);
     $tk = rawurlencode($token);
     $fileOut = fn(array $f) => [
@@ -1319,6 +1346,11 @@ function handle_upload(?string $assembled = null): array
     }
     $pv = array_intersect_key($meta, ['author' => 1, 'source' => 1, 'rights' => 1]);
     if ($pv && ($uf = get_file_by($uid, null))) pinfo_save($uf, $pv);
+    // gleich beim Hochladen privat (nicht für schon vorhandene Dateien anderer)
+    if (!empty($meta['private']) && (!$exists || is_owner() || (($exists['upload_user'] ?? null) === ukey()))) {
+        $U->prepare('insert or replace into private(key, user) values(?, ?)')->execute(['f:' . $sha, ukey()]);
+        private_rules(true);
+    }
     $added = 0;
     if (!empty($meta['list_id'])) own_list((int)$meta['list_id']);
     if (!empty($meta['list_id'])) $added = list_add((int)$meta['list_id'], [$uid]);
