@@ -32,6 +32,8 @@ $I = idx();
 switch ($a) {
     // ----------------------------------------------------------- Überblick
     case 'info':
+        // Uploads, die inzwischen in der Sammlung am PC liegen, übernehmen (siehe adopt_uploads)
+        try { adopt_uploads(); } catch (Throwable $e) { if (udb()->inTransaction()) udb()->rollBack(); error_log('adopt_uploads: ' . $e->getMessage()); }
         $meta = [];
         foreach ($I->query('select key, value from meta') as $r) $meta[$r['key']] = $r['value'];
         $sources = json_decode($meta['sources'] ?? '[]', true);

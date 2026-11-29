@@ -42,6 +42,7 @@ Kurzfassung:
 Einrichten.bat                Assistent für die Ersteinrichtung (tools/einrichten.py)
 Index aktualisieren.bat       Sammlung einlesen (indexer/notenindex.py)
 Webspace aktualisieren.bat    hochladen (deploy/hochladen.py)
+Alles aktualisieren.bat       Uploads holen + einlesen + hochladen in einem (deploy/uploads_holen.py)
 Notenmappe starten.bat        lokal ansehen (braucht portables PHP in tools/php)
 
 indexer/          liest die Sammlungsordner ein (läuft am PC)
@@ -59,7 +60,9 @@ docs/             Anleitungen
 **Die Originalordner werden nie verändert.** `data/files` ist nur eine Kopie.
 
 Am Server ist `_data/user.db` (Mappen, Favoriten, Freigaben, Benutzer) führend. Das gilt auch für
-`_data/uploads/` (im Browser hochgeladene Noten). Das Hochladen vom PC überschreibt beides nicht
+`_data/uploads/` (im Browser hochgeladene Noten). `Alles aktualisieren.bat` holt hochgeladene Noten in die
+Sammlung am PC (`<Hauptordner>\<Ordner>\<Titel>`, ohne Ordner `<Hauptordner>\Hochgeladen`); nach dem nächsten
+Hochladen hängt die App Mappen, Favoriten und Korrekturen auf die eingelesene Datei um. Das Hochladen vom PC überschreibt beides nicht
 (außer mit `--userdb`).
 
 ## Für Entwickler

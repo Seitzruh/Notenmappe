@@ -210,6 +210,12 @@ class SshZiel:
             c = ' && '.join(f'mv -f {shlex.quote(d + ".new")} {shlex.quote(d)}' for d in dbs)
             self.run(f'cd {self.remote} && {c}', check=True)
 
+    def fetch(self, rp, dest) -> bool:
+        """Datei vom Server holen (False, wenn es sie nicht gibt)."""
+        with open(dest, 'wb') as fh:
+            r = subprocess.run(self.cmd + [f'cat {self.remote}/{shlex.quote(rp)} 2>/dev/null'], stdout=fh)
+        return r.returncode == 0
+
     def delete(self, paths):
         payload = '\0'.join(paths).encode('utf-8', 'surrogateescape')
         self.run(f'cd {self.remote} && xargs -0 rm -f --', input=payload, check=True)
@@ -367,6 +373,17 @@ class FtpZiel:
                 last = time.time()
                 self.save_state()
         self.save_state()
+
+    def fetch(self, rp, dest) -> bool:
+        """Datei vom Server holen (False, wenn es sie nicht gibt)."""
+        def get():
+            with open(dest, 'wb') as fh:
+                self.ftp.retrbinary(f'RETR {self.p(rp)}', fh.write, blocksize=256 * 1024)
+        try:
+            self.retry(get)
+            return True
+        except ftplib.error_perm:
+            return False
 
     def delete(self, paths):
         dirs = set()

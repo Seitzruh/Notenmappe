@@ -161,6 +161,60 @@ function upload_row(array $u): array
     ];
 }
 
+/**
+ * Uploads übernehmen, die inzwischen in der Sammlung am PC liegen (deploy/uploads_holen.py legt sie
+ * in den Sammlungsordner, das Einlesen nimmt sie in den Index auf): alle Verweise (Mappen, Favoriten,
+ * Zuletzt, Bewertungen, Angaben, Korrekturen) auf die eingelesene Datei umhängen, dann den Upload entfernen.
+ * Läuft beim Start der App (info) und kostet nur etwas, solange es Uploads gibt.
+ */
+function adopt_uploads(): int
+{
+    $U = udb();
+    $ups = $U->query('select * from uploads')->fetchAll();
+    if (!$ups) return 0;
+    $q = idx()->prepare("select uid, src, title, dance, tags from files where sha1=? and parent is null and src<>'up' order by id limit 1");
+    $n = 0;
+    foreach ($ups as $u) {
+        $q->execute([$u['sha1']]);
+        $f = $q->fetch();
+        if (!$f) continue;
+        $old = 'up/' . $u['id'];
+        $new = $f['uid'];
+        $U->beginTransaction();
+        foreach (['list_items', 'stars', 'recent', 'ratings', 'hidden', 'pinfo'] as $t) {
+            $U->prepare("update or ignore $t set uid=? where uid=?")->execute([$new, $old]);
+            $U->prepare("delete from $t where uid=?")->execute([$old]);   // Rest = war schon an der Datei
+        }
+        $U->prepare('update merged set keeper_uid=? where keeper_uid=?')->execute([$new, $old]);
+        // Angaben aus dem Upload als Korrektur behalten, wo sie vom Einlesen abweichen
+        $has = $U->prepare('select 1 from overrides where uid=?');
+        $has->execute([$new]);
+        if (!$has->fetchColumn()) {
+            $diff = fn($a, $b) => (string)$a !== '' && (string)$a !== (string)$b;
+            $row = [
+                'title' => $diff($u['title'], $f['title']) ? $u['title'] : '',
+                'dance' => $diff($u['dance'], $f['dance']) ? $u['dance'] : '',
+                'tags' => $diff($u['tags'], $f['tags']) ? $u['tags'] : '',
+                'cat' => $diff($u['cat'], $f['src']) ? $u['cat'] : null,
+                'instrument' => (string)$u['instrument'] !== '' ? $u['instrument'] : null,
+                'piece' => (string)$u['piece'] !== '' ? $u['piece'] : null,
+            ];
+            if (array_filter($row, fn($v) => $v !== null && $v !== '')) {
+                $U->prepare('insert into overrides(uid, sha1, title, dance, tags, cat, instrument, piece) values(?,?,?,?,?,?,?,?)')
+                    ->execute([$new, $u['sha1'], $row['title'], $row['dance'], $row['tags'], $row['cat'], $row['instrument'], $row['piece']]);
+            }
+        }
+        $U->prepare('delete from overrides where uid=?')->execute([$old]);
+        $U->prepare('delete from uploads where id=?')->execute([$u['id']]);
+        $U->commit();
+        @unlink(upload_dir() . '/' . substr($u['sha1'], 0, 2) . '/' . $u['sha1'] . $u['ext']);
+        @unlink(upload_dir() . '/thumbs/' . $u['sha1'] . '.jpg');
+        $n++;
+    }
+    if ($n) upload_rows(true);
+    return $n;
+}
+
 /** Datei-Pfad eines Uploads (für file.php) */
 function upload_path(array $r): ?string
 {
