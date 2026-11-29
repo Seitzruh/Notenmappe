@@ -1,3 +1,4 @@
+# Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 """Einmalig: TIF-Originale in OneDrive in PNG umwandeln (Browser können TIF nicht anzeigen).
 
 Das PNG kommt in denselben Ordner (gleicher Name, Endung .png, gleiches Änderungsdatum).

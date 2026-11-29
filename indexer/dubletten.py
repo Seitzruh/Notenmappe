@@ -1,3 +1,4 @@
+# Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 """Dubletten-Bericht für die Notenmappe (liest nur index.db, verändert nichts).
 
 Ordnet exakte Kopien (gleicher Inhalt) in Gruppen ein:

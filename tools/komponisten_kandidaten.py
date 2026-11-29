@@ -1,3 +1,4 @@
+# Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 """Vorfilter: aus dem erkannten Text (Index) je Blatt die Zeilen oben herausziehen, die
 Komponist, Bearbeiter oder Quelle sein könnten. Ergebnis zum Durchsehen:
 data/komponisten_kandidaten.tsv  (key, uid, titel, kandidaten durch ' ‖ ' getrennt)

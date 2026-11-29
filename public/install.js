@@ -1,3 +1,4 @@
+// Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 // Notenmappe – „Als App auf den Startbildschirm legen“ (iPhone/iPad, Android, PC)
 let deferred = null;     // Android/Chrome/Edge: Installations-Angebot des Browsers
 let D = null;            // { h, dialog, toast }

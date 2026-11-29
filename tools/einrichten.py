@@ -1,3 +1,4 @@
+# Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 """Notenmappe – Ersteinrichtung (Assistent).
 
 Start:  "Einrichten.bat" doppelklicken  (oder:  py -3 tools/einrichten.py)

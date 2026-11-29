@@ -1,3 +1,4 @@
+# Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 """Notenmappe – Index-Skript.
 
 Liest die konfigurierten Quellordner (z. B. OneDrive) ein, kopiert die Dateien

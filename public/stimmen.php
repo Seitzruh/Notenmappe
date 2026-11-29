@@ -1,4 +1,5 @@
 <?php
+// Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 // Notenmappe – Stimmen/Instrumente, Stück-Zuordnung und im Browser hochgeladene Dateien.
 // Wird von lib.php eingebunden.
 declare(strict_types=1);

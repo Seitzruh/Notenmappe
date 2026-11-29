@@ -1,3 +1,4 @@
+# Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 """Exakte Dubletten aufräumen: pro Inhalt eine Datei behalten, die anderen löschen.
 Die Ordner/Namen der gelöschten Kopien werden in data/user.db (Tabelle merged) beim Original vermerkt,
 damit die App das Stück weiterhin in diesen Ordnern zeigt und unter dem alten Namen findet.

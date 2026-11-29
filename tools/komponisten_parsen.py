@@ -1,3 +1,4 @@
+# Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 """Schritt 2: Kandidaten-Zeilen (komponisten_kandidaten.tsv) in Komponist/Quelle zerlegen.
 
 - gekennzeichnete Zeilen (Musik:, Komponist:, Text und Musik:, M.u.T., Volksweise …) → Komponist

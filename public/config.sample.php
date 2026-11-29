@@ -1,4 +1,5 @@
 <?php
+// Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 // Notenmappe – Konfiguration. Als config.php speichern und anpassen.
 // Pfade dürfen relativ zu diesem Ordner (public/) sein.
 return [

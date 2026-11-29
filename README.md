@@ -82,6 +82,10 @@ Die Notenmappe ist freie Software unter der **GNU Affero General Public License 
 - Jeder darf sie kostenlos **verwenden**, **weitergeben** und **verändern**, auch für Vereine und Gruppen.
 - **Veränderte Fassungen müssen ebenfalls frei bleiben.** Wer sie weitergibt oder für andere im Internet
   betreibt, muss den Quellcode seiner Änderungen unter derselben Lizenz zugänglich machen.
+- **Wer weiterentwickelt, muss auf das Ursprungsprojekt verweisen.** Das ist eine Zusatzbedingung
+  nach Abschnitt 7(b) der AGPL, siehe [NOTICE.md](NOTICE.md). Zu erhalten sind die Datei `NOTICE.md`,
+  der Hinweis „Über die Notenmappe“ in der App (© Helmut Seitz und Mitwirkende, Link auf dieses
+  Projekt) und die Urheberzeilen in den Quelldateien. Veränderte Fassungen müssen als solche erkennbar sein.
 - Es gibt keine Gewährleistung, die Nutzung geschieht auf eigene Verantwortung.
 
 Die Lizenz gilt für den Programmcode, nicht für deine Noten. Die gehören weiterhin dir bzw. den Rechteinhabern.

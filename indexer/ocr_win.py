@@ -1,3 +1,4 @@
+# Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 """Texterkennung über die in Windows eingebaute OCR (Windows.Media.Ocr).
 
 Kostenlos, offline, nutzt die installierten OCR-Sprachen (hier de-DE).

@@ -1,3 +1,4 @@
+// Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 // Notenmappe – Anzeige für PDF (1 oder 2 Seiten nebeneinander), Bilder und Videos.
 import * as pdfjsLib from './vendor/pdfjs/pdf.min.mjs';
 

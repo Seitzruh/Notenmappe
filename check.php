@@ -1,4 +1,5 @@
 <?php
+// Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 // Kurzer Server-Check fuer die Notenmappe. Nach dem Ablesen wieder loeschen!
 header('Content-Type: text/plain; charset=utf-8');
 $ok = fn($b) => $b ? 'ja' : 'NEIN';

@@ -1,4 +1,5 @@
 <?php
+// Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 declare(strict_types=1);
 
 function cfg(?string $key = null)

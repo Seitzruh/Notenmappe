@@ -276,9 +276,9 @@ function renderNav() {
       I.owner && I.hidden_n ? navItem('🙈', 'Ausgeblendet', I.hidden_n, { type: 'hidden' }) : null,
       I.admin && I.auth ? h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); usersDialog(); } },
         h('span', { class: 'ic' }, '👥'), h('span', { class: 'lbl' }, 'Benutzer')) : null,
-      // freie Software (AGPL-3.0): Quellcode muss für Nutzer erreichbar sein
-      h('a', { class: 'nav-i', href: 'https://github.com/Seitzruh/Notenmappe', target: '_blank', rel: 'noopener', title: 'Notenmappe ist freie Software (AGPL-3.0) – Quellcode und Anleitung' },
-        h('span', { class: 'ic' }, '</>'), h('span', { class: 'lbl' }, 'Quellcode (frei)')),
+      // Urheberangabe + Quellcode (AGPL-3.0, Zusatzbedingung 7(b) in NOTICE.md) – bei Weiterentwicklung erhalten
+      h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); aboutDialog(); } },
+        h('span', { class: 'ic' }, 'ⓘ'), h('span', { class: 'lbl' }, 'Über die Notenmappe')),
     ].filter(Boolean)),
     isInstalled() ? null : h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); installHelp(); } },
       h('span', { class: 'ic' }, '📲'), h('span', { class: 'lbl' }, 'Auf den Startbildschirm')),
@@ -786,6 +786,26 @@ async function addToListDialog(uids) {
 
 // Details nach „Zur Mappe“ schließen
 const addFromDetail = async (uids) => { if (await addToListDialog(uids)) closeDetail(); };
+
+/**
+ * Urheberangabe – nach AGPL-3.0 §7(b) (siehe NOTICE.md) bei Weitergabe und Weiterentwicklung zu erhalten.
+ * Wer eine veränderte Fassung betreibt, ergänzt unten den Link zum eigenen Quellcode.
+ */
+const ORIGIN_URL = 'https://github.com/Seitzruh/Notenmappe';
+const SOURCE_URL = ORIGIN_URL;   // veränderte Fassung: hier den eigenen Quellcode eintragen
+function aboutDialog() {
+  const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
+  return dialog((done) => [
+    h('h3', {}, 'Über die Notenmappe'),
+    h('p', {}, 'Notenmappe – © Helmut Seitz und Mitwirkende'),
+    h('p', {}, 'Freie Software unter der ', link('https://www.gnu.org/licenses/agpl-3.0.html', 'GNU AGPL 3.0'),
+      '. Jeder darf sie verwenden, weitergeben und verändern. Veränderte Fassungen müssen frei bleiben und auf das Ursprungsprojekt verweisen.'),
+    h('p', {}, 'Ursprungsprojekt, Anleitung und Quellcode: ', link(ORIGIN_URL, ORIGIN_URL.replace('https://', ''))),
+    SOURCE_URL !== ORIGIN_URL ? h('p', {}, 'Quellcode dieser Fassung: ', link(SOURCE_URL, SOURCE_URL.replace('https://', ''))) : null,
+    h('p', { class: 'hint' }, 'Die Lizenz gilt für das Programm, nicht für die Noten – die gehören ihren Rechteinhabern.'),
+    h('div', { class: 'btns' }, h('button', { class: 'btn primary', onclick: () => done(null) }, 'Schließen')),
+  ]);
+}
 
 async function listMenu(L) {
   const act = await dialog((done) => [

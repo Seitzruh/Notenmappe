@@ -1,3 +1,4 @@
+# Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 """Notenmappe auf den Webspace übertragen (nur geänderte Dateien).
 
 Wohin und wie steht in deploy/ziel.local.json (legt "Einrichten.bat" an, Vorlage: ziel.sample.json):

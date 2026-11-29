@@ -1,3 +1,4 @@
+// Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 // Notenmappe – Hochladen im Browser: Foto(s) oder PDF, Erkennung im Browser, Zuordnen zu Stück und Mappe.
 // Alles läuft lokal im Browser (pdf.js) – keine Kosten, keine fremden Dienste.
 import * as pdfjsLib from './vendor/pdfjs/pdf.min.mjs';
