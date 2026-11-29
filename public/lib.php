@@ -119,6 +119,8 @@ function udb(): PDO
         foreach (['lists', 'shares'] as $t) {
             $c = array_column($db->query("pragma table_info($t)")->fetchAll(), 'name');
             if (!in_array('user', $c, true)) $db->exec("alter table $t add column user text default ''");
+            // Bemerkung zur Freigabe (z. B. „für Franz“), nur für den, der freigibt
+            if ($t === 'shares' && !in_array('note', $c, true)) $db->exec("alter table shares add column note text default ''");
         }
         foreach (['stars' => 'added text default current_timestamp', 'recent' => 'opened text'] as $t => $extra) {
             $c = array_column($db->query("pragma table_info($t)")->fetchAll(), 'name');

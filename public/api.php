@@ -193,6 +193,10 @@ switch ($a) {
         $key = $f['key'] ?? $f['sha1'];
         $same = $I->prepare('select folder, uid from files where sha1=? and parent is null order by folder');
         $same->execute([$f['sha1']]);
+        $folders = $same->fetchAll();
+        // hochgeladene Datei: ihr eigener (virtueller) Ordner gehört auch dazu
+        if (($f['src'] ?? '') === 'up' && ($f['folder'] ?? '') !== '' && !in_array($f['folder'], array_column($folders, 'folder'), true))
+            array_unshift($folders, ['folder' => $f['folder'], 'uid' => $f['uid']]);
         // Stimmen/Fassungen desselben Stücks (auch per Hand zugeordnete und hochgeladene)
         $vs = array_values(array_filter(piece_voices(piece_of($f)), fn($v) => $v['key'] !== $key
             && !($v['sha1'] === $f['sha1'] && empty($v['parent']) && empty($f['parent']))));
@@ -221,7 +225,7 @@ switch ($a) {
             'text' => mb_substr((string)$f['text'], 0, 4000),
             'width' => $f['width'], 'height' => $f['height'],
             // echte Ordner + Ordner gelöschter Kopien (verknüpft)
-            'folders' => array_merge($same->fetchAll(), empty($f['parent']) ? array_map(
+            'folders' => array_merge($folders, empty($f['parent']) ? array_map(
                 fn($x) => ['folder' => $x[0], 'uid' => null, 'linked' => true, 'name' => $x[1]], merged()[$f['sha1']] ?? []) : []),
             'versions' => $vs,
             'lists' => $inlists->fetchAll(),
@@ -560,10 +564,28 @@ switch ($a) {
             $title = $l->fetchColumn();
             if ($title === false) json_out(['error' => 'Mappe fehlt'], 404);
         }
+        $note = mb_substr(trim((string)$p('note', '')), 0, 200);
+        // gleiche Freigabe (auch gleiche Bemerkung) gibt es schon und ist noch gültig? Dann denselben Link zeigen
+        $old = $U->prepare("select token, expires from shares where kind=? and ref=? and user=? and coalesce(note, '')=?
+            and (expires is null or expires > datetime('now')) order by expires is null desc, expires desc limit 1");
+        $old->execute([$kind, $ref, ukey(), $note]);
+        if ($o = $old->fetch()) {
+            // länger gewünscht als bisher: Ablauf verlängern
+            if ($o['expires'] !== null) {
+                $U->prepare("update shares set expires = case when cast(? as integer)>0 then max(expires, datetime('now', ?)) end where token=?")
+                    ->execute([$days, "+$days days", $o['token']]);
+            }
+            json_out(['token' => $o['token'], 'url' => 'share.html?t=' . $o['token'], 'existing' => true]);
+        }
         $token = rtrim(strtr(base64_encode(random_bytes(12)), '+/', '-_'), '=');
-        $U->prepare("insert into shares(token, kind, ref, title, expires, user) values(?,?,?,?, case when ?>0 then datetime('now', ?) end, ?)")
-            ->execute([$token, $kind, $ref, $title, $days, "+$days days", ukey()]);
+        $U->prepare("insert into shares(token, kind, ref, title, expires, user, note) values(?,?,?,?, case when cast(? as integer)>0 then datetime('now', ?) end, ?, ?)")
+            ->execute([$token, $kind, $ref, $title, $days, "+$days days", ukey(), $note]);
         json_out(['token' => $token, 'url' => 'share.html?t=' . $token]);
+
+    case 'share_note':
+        $U->prepare('update shares set note=? where token=? and user=?')
+            ->execute([mb_substr(trim((string)$p('note', '')), 0, 200), (string)$p('token'), ukey()]);
+        json_out(['ok' => true]);
 
     case 'shares':
         $q = $U->prepare('select * from shares where user=? order by created desc');

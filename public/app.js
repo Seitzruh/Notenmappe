@@ -1159,8 +1159,10 @@ async function editDialog(f, { quiet = false } = {}) {
 // --------------------------------------------------------------- Teilen
 async function shareDialog(file, list = null) {
   const canFile = file && navigator.canShare;
+  const noteInp = h('input', { type: 'text', maxlength: 200, placeholder: 'Bemerkung, z. B. „für Franz“ (nur für dich sichtbar)' });
   const act = await dialog((done) => [
     h('h3', {}, list ? `Mappe „${list.name}“ für Mitspieler freigeben` : `„${file.title}“ senden`),
+    noteInp,
     h('div', { class: 'pick' },
       canFile ? h('button', { class: 'btn primary', onclick: () => done('file') }, '📎 Datei direkt senden (WhatsApp, Mail …)') : null,
       h('button', { class: 'btn', onclick: () => done(1) }, '🔗 Link erstellen – 1 Tag gültig (z. B. eine Probe)'),
@@ -1183,7 +1185,8 @@ async function shareDialog(file, list = null) {
     } catch (e) { if (e.name !== 'AbortError') toast('Senden nicht möglich: ' + e.message); }
     return;
   }
-  const r = await api('share_create', {}, list ? { kind: 'list', ref: String(list.id), days: act } : { kind: 'file', ref: file.key || file.sha1, days: act });
+  const note = noteInp.value.trim();
+  const r = await api('share_create', {}, list ? { kind: 'list', ref: String(list.id), days: act, note } : { kind: 'file', ref: file.key || file.sha1, days: act, note });
   const url = new URL(r.url, location.href).href;
   const title = list ? list.name : file.title;
   if (navigator.share && matchMedia('(pointer: coarse)').matches) {
@@ -1191,7 +1194,9 @@ async function shareDialog(file, list = null) {
   }
   await dialog((done) => {
     const inp = h('input', { type: 'text', value: url, readonly: true, onclick: (e) => e.target.select() });
-    return [h('h3', {}, 'Link zum Teilen'), inp, h('div', { class: 'btns' },
+    return [h('h3', {}, 'Link zum Teilen'),
+      r.existing ? h('p', { class: 'muted' }, 'Diesen Link gibt es schon – er wurde nicht neu erzeugt.') : null,
+      inp, h('div', { class: 'btns' },
       h('button', { class: 'btn', onclick: () => done() }, 'Schließen'),
       h('button', { class: 'btn primary', onclick: async () => { await navigator.clipboard.writeText(url).catch(() => inp.select()); toast('Link kopiert'); done(); } }, 'Kopieren'))];
   });
@@ -1211,13 +1216,27 @@ async function showShares() {
     return h('div', { class: 'row', style: 'cursor:default' },
       h('div', { class: 'thumb' }, s.kind === 'list' ? '☰' : '♫'),
       h('div', { class: 'r-main' },
-        h('div', { class: 'r-title' }, s.title),
+        h('div', { class: 'r-title' }, s.title, s.note ? h('span', { class: 'muted', style: 'font-weight:normal' }, ' – ' + s.note) : null),
         h('div', { class: 'r-sub' }, h('span', { class: 'badge' }, s.kind === 'list' ? 'Mappe' : 'Datei'),
           h('span', {}, expired ? 'abgelaufen' : s.expires ? 'gültig bis ' + s.expires.slice(0, 10) : 'unbegrenzt'),
           h('span', {}, `${s.hits}× geöffnet`))),
       h('button', { class: 'btn sm', onclick: async () => { await navigator.clipboard.writeText(url); toast('Link kopiert'); } }, 'Kopieren'),
+      h('button', { class: 'btn sm', title: 'Bemerkung ändern', onclick: () => editShareNote(s) }, '✎ Bemerkung'),
       h('button', { class: 'btn sm danger', onclick: async () => { await api('share_delete', {}, { token: s.token }); showShares(); } }, 'Löschen'));
   }));
+}
+
+/** Bemerkung einer Freigabe ändern (z. B. „für Franz“) */
+async function editShareNote(s) {
+  const note = await dialog((done) => {
+    const inp = h('input', { type: 'text', maxlength: 200, value: s.note || '', placeholder: 'z. B. für Franz', onkeydown: (e) => e.key === 'Enter' && done(inp.value) });
+    setTimeout(() => inp.focus(), 50);
+    return [h('h3', {}, 'Bemerkung zur Freigabe'), h('p', { class: 'hint' }, s.title + ' – nur für dich sichtbar'), inp,
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: () => done(inp.value) }, 'Speichern'))];
+  });
+  if (note === null || note === undefined) return;
+  try { await api('share_note', {}, { token: s.token, note: note.trim() }); showShares(); } catch (e) { toast(e.message); }
 }
 
 // --------------------------------------------------------------- Hochladen
