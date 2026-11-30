@@ -1,5 +1,5 @@
 // Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
-// Notenmappe – Anzeige für PDF (1 oder 2 Seiten nebeneinander), Bilder und Videos.
+// Notenmappe – Anzeige für PDF (1, 2 oder 3 Seiten nebeneinander), Bilder und Videos.
 import * as pdfjsLib from './vendor/pdfjs/pdf.min.mjs';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
@@ -17,7 +17,7 @@ const $ = (id) => document.getElementById(id);
 const el = $('viewer');
 const stage = $('vwStage');
 const pref = {
-  get mode() { return localStorage.getItem('vw.mode') || 'auto'; },   // auto | 1 | 2
+  get mode() { return localStorage.getItem('vw.mode') || 'auto'; },   // auto | 1 | 2 | 3
   set mode(v) { localStorage.setItem('vw.mode', v); },
   get offset() { return localStorage.getItem('vw.offset') === '1'; },
   set offset(v) { localStorage.setItem('vw.offset', v ? '1' : '0'); },
@@ -65,8 +65,9 @@ export function initViewer({ onOpen, onShare, onStar, onAddToList, onEdit, onRat
   $('vwPrevItem').onclick = () => gotoItem(S.idx - 1);
   $('vwNextItem').onclick = () => gotoItem(S.idx + 1);
   $('vwMode').onclick = () => {
+    // reihum 1 → 2 → 3 → 1 Seite(n); 3 nur, wenn das Stück mindestens 3 Seiten hat
     const cur = spreadSize();
-    pref.mode = cur === 2 ? '1' : '2';
+    pref.mode = cur === 1 ? '2' : cur === 2 && S.hi - S.lo >= 2 ? '3' : '1';
     render();
   };
   $('vwOffset').onclick = () => { pref.offset = !pref.offset; render(); };
@@ -221,30 +222,32 @@ function useOffset() {
   return pref.offset && S.hi - S.lo + 1 > 3;
 }
 
+/** Wie viele Seiten nebeneinander: 1, 2 oder 3 (nie mehr, als das Stück hat) */
 function spreadSize() {
   if (S.kind !== 'pdf' || S.hi - S.lo < 1) return 1;
-  if (pref.mode === '1') return 1;
-  if (pref.mode === '2') return 2;
-  return stage.clientWidth > stage.clientHeight * 1.05 ? 2 : 1;
+  const want = ['1', '2', '3'].includes(pref.mode) ? +pref.mode
+    : stage.clientWidth > stage.clientHeight * 1.05 ? 2 : 1;
+  return Math.min(want, S.hi - S.lo + 1);
 }
 
-// Erste Seite der aktuellen Doppelseite
-// Seiten werden relativ zum Anfang des Stücks (S.lo) paarweise angeordnet
+// Erste Seite der aktuellen Gruppe (Doppel- bzw. Dreierseite)
+// Seiten werden relativ zum Anfang des Stücks (S.lo) gruppiert
 function spreadStart(p) {
-  if (spreadSize() === 1) return p;
-  // Paare am Anfang des Stücks ausrichten (bleibt beim Umschalten auf „ganzes Heft“ gleich)
-  const base = S.anchor || S.lo;
-  const odd = (((p - base) % 2) + 2) % 2 === 1;
+  const n = spreadSize();
+  if (n === 1) return p;
   if (useOffset() && p === S.lo) return p;
-  const first = (useOffset() ? !odd : odd) ? p - 1 : p;
-  return Math.max(S.lo, first);
+  // Gruppen am Anfang des Stücks ausrichten (bleibt beim Umschalten auf „ganzes Heft“ gleich)
+  const base = (S.anchor || S.lo) + (useOffset() ? 1 : 0);
+  return Math.max(S.lo, base + Math.floor((p - base) / n) * n);
 }
 
 function visiblePages() {
   const n = spreadSize();
   const first = spreadStart(S.page);
   if (n === 1 || (useOffset() && first === S.lo)) return [first];
-  return first + 1 <= S.hi ? [first, first + 1] : [first];
+  const out = [];
+  for (let k = first; k < first + n && k <= S.hi; k++) out.push(k);
+  return out;
 }
 
 function next() {
@@ -281,8 +284,11 @@ async function render() {
   $('vwHeft').hidden = true;
   modeBtn.hidden = offBtn.hidden = !(S.kind === 'pdf' && S.hi > S.lo);
   // zeigt den aktuellen Zustand; Tippen schaltet um (wird gemerkt)
-  modeBtn.textContent = spreadSize() === 2 ? '▯▯ 2 Seiten' : '▯ 1 Seite';
-  modeBtn.title = spreadSize() === 2 ? 'Jetzt: 2 Seiten nebeneinander – tippen für 1 Seite' : 'Jetzt: 1 Seite – tippen für 2 Seiten nebeneinander';
+  const sz = spreadSize();
+  const canThree = S.hi - S.lo >= 2;
+  modeBtn.textContent = sz === 3 ? '▯▯▯ 3 Seiten' : sz === 2 ? '▯▯ 2 Seiten' : '▯ 1 Seite';
+  modeBtn.title = `Jetzt: ${sz === 1 ? '1 Seite' : sz + ' Seiten nebeneinander'} – tippen für `
+    + (sz === 1 ? '2 Seiten' : sz === 2 && canThree ? '3 Seiten' : '1 Seite');
   offBtn.classList.toggle('on', pref.offset);
   offBtn.disabled = S.hi - S.lo + 1 <= 3;
   offBtn.title = offBtn.disabled ? 'Versatz gilt nur für Hefte (ab 4 Seiten) – kurze Stücke immer nebeneinander' : 'Erste Seite einzeln (für Hefte)';
@@ -332,14 +338,15 @@ async function render() {
   heftBtn.classList.toggle('on', !!S.whole);
   heftBtn.textContent = S.whole ? '♪ nur dieses Stück' : '📖 ganzes Heft';
   // Heft oder einzelnes Stück? – sichtbar in der Infozeile
+  const pgs = pages.length > 1 ? `${pages[0]}–${pages[pages.length - 1]}` : String(pages[0]);
   const range = item.from && !S.whole
-    ? `📖 Stück aus Heft „${item.heft || ''}“ · Seite ${pages.join('–')} (Stück: S. ${S.lo}–${S.hi})`
+    ? `📖 Stück aus Heft „${item.heft || ''}“ · Seite ${pgs} (Stück: S. ${S.lo}–${S.hi})`
     : item.from || item.nparts
-      ? `📖 Heft${item.nparts ? ` (${item.nparts} Stücke)` : ''} · Seite ${pages.join('–')} von ${S.pages}`
-      : `Seite ${pages.join('–')} von ${S.pages}`;
+      ? `📖 Heft${item.nparts ? ` (${item.nparts} Stücke)` : ''} · Seite ${pgs} von ${S.pages}`
+      : `Seite ${pgs} von ${S.pages}`;
   $('vwInfo').textContent = [range, item.cmp ? item.name : null, pos].filter(Boolean).join(' · ');
-  stage.className = pages.length === 2 ? 'two' : '';
-  const W = stage.clientWidth / pages.length - (pages.length === 2 ? 4 : 0);
+  stage.className = pages.length === 3 ? 'three' : pages.length === 2 ? 'two' : '';
+  const W = stage.clientWidth / pages.length - (pages.length > 1 ? 4 : 0);
   const H = stage.clientHeight;
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
   const canvases = await Promise.all(pages.map(async (n) => {

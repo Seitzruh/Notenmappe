@@ -2,6 +2,7 @@
 import { initViewer, openViewer, pagesNow } from './viewer.js';
 import { initUpload, uploadDialog } from './upload.js';
 import { initInstall, installHelp, isInstalled } from './install.js';
+import { initOffline, canOffline, packs, findPack, savePack, removePack, offlineItems, filterOffline, fmtBytes } from './offline.js';
 
 const $ = (id) => document.getElementById(id);
 const FILE_CACHE = 'nm-files';
@@ -103,6 +104,7 @@ async function boot() {
   });
   initUpload({ api, dialog, h, toast, info: () => S.info });
   initInstall({ h, dialog, toast });
+  initOffline({ api, dialog, h, toast, onChange: () => { renderNav(); renderHead(); if (S.view.type === 'offline') refresh(); } });
   // Dateien ins Fenster ziehen → Hochladen
   addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files') && $('dialog').hidden) { e.preventDefault(); document.body.classList.add('dropping'); } });
   addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
@@ -259,13 +261,14 @@ function renderNav() {
     navItem('♫', 'Alle', null, { type: 'all' }),
     navItem('♥', 'Favoriten', I.stars || null, { type: 'stars' }),
     navItem('🕘', 'Zuletzt geöffnet', null, { type: 'recent' }),
+    canOffline() ? navItem('📴', 'Offline gespeichert', packs().length || null, { type: 'offline' }) : null,
     I.uploads ? navItem('⬆', 'Neu hochgeladen', I.uploads, { type: 'uploads' }) : null,
     ...navSection('lists', 'Meine Mappen', h('button', { title: 'Neue Mappe', onclick: (e) => { e.stopPropagation(); newListDialog(); } }, '+'),
       I.lists.length ? I.lists.map((l) => navItem(off.has(String(l.id)) ? '⬇' : '☰', l.name, l.n, { type: 'list', id: String(l.id) }))
         : [h('div', { class: 'nav-i off' }, h('span', { class: 'ic' }), h('span', { class: 'lbl' }, 'noch keine – mit + anlegen'))]),
-    // Kategorien nur zur Info (Auswahl geht über den Filter oben); leere ausgeblendet
+    // Kategorie antippen → „Alle“ mit genau dieser Kategorie im Filter oben; leere ausgeblendet
     ...navSection('catinfo', 'Kategorien', null,
-      filledSources().map((s) => h('div', { class: 'nav-i info', title: s.label },
+      filledSources().map((s) => h('button', { class: 'nav-i', title: s.label + ' – im Filter einstellen', onclick: () => pickCategory(s.key) },
         h('span', { class: 'ic' }, iconFor(s.key)), h('span', { class: 'lbl' }, s.label), h('span', { class: 'n' }, s.n)))),
     ...(I.others_lists?.length ? navSection('others', 'Mappen der anderen', null,
       I.others_lists.map((l) => navItem(off.has(String(l.id)) ? '⬇' : '👤', `${l.name} (${l.owner})`, l.n, { type: 'list', id: String(l.id) }))) : []),
@@ -287,6 +290,15 @@ function renderNav() {
     h('span', { class: 'ic' }, '⎋'), h('span', { class: 'lbl' }, 'Abmelden')));
   nav.replaceChildren(...kids.filter(Boolean));
   renderTree();
+}
+
+/** Kategorie aus der Leiste links: in „Alle“ wechseln und rechts im Filter nur diese Kategorie wählen */
+function pickCategory(key) {
+  if (S.view.type !== 'all') setView({ type: 'all' });
+  else document.body.classList.remove('menu');
+  S.f.src.clear();
+  S.f.src.add(key);
+  refresh();
 }
 
 const iconFor = (k) => ({ gs: '🪗', gsb: '🪗', noten: '𝄞', texte: '✎', gitarre: '🎸', videos: '▶', up: '⬆', audio: '🎧', sonstiges: '📎' }[k] || '•');
@@ -335,14 +347,10 @@ async function renderTree() {
 }
 
 // --------------------------------------------------------------- Laden & Anzeigen
-async function refresh(more = false) {
+/** Suchangaben der aktuellen Ansicht (ohne Seitengröße) – auch für „Offline speichern“ */
+function searchParams() {
   const v = S.view;
-  if (!more) S.limit = 200;
-  closeDetailIfGone();
-  if (v.type === 'list') return showList();
-  if (v.type === 'shares') return showShares();
-  if (v.type === 'tree') return showTreeView();
-  const params = { q: S.q, in: S.scope, limit: S.limit };
+  const params = { q: S.q, in: S.scope };
   // beim Suchen ist „Beste Treffer zuerst“ vorbelegt
   params.sort = S.sort || 'rank';   // „Beste Treffer zuerst“ ist vorbelegt (ohne Suche: wie Titel A–Z)
   if (S.minr) params.minr = S.minr;
@@ -358,10 +366,28 @@ async function refresh(more = false) {
   if (v.type === 'recent') { params.special = 'recent'; if (!S.sort) params.sort = 'opened'; }
   if (v.type === 'uploads') { params.special = 'uploads'; if (!S.sort) params.sort = 'new'; }
   if (v.type === 'hidden') params.special = 'hidden';
+  return params;
+}
+
+async function refresh(more = false) {
+  const v = S.view;
+  if (!more) S.limit = 200;
+  closeDetailIfGone();
+  if (v.type === 'list') return showList();
+  if (v.type === 'shares') return showShares();
+  if (v.type === 'tree') return showTreeView();
+  if (v.type === 'offline') return showOffline();
+  const params = { ...searchParams(), limit: S.limit };
   const seq = (refresh.seq = (refresh.seq || 0) + 1);
   let r;
-  try { r = await api('search', params); } catch (e) { return showError(e); }
+  try { r = await api('search', params); } catch (e) {
+    // ohne Netz: aus den offline gespeicherten Stücken suchen
+    if (navigator.onLine || !packs().length) return showError(e);
+    const items = filterOffline(await offlineItems(), params);
+    r = { items: items.slice(0, S.limit), total: items.length, offline: true };
+  }
   if (seq !== refresh.seq) return;
+  S.offlineResult = !!r.offline;
   S.items = r.items;
   S.total = r.total;
   S.facetDances = r.dances || null;
@@ -373,7 +399,7 @@ async function refresh(more = false) {
 
 function showError(e) {
   $('results').replaceChildren(h('div', { class: 'empty' }, navigator.onLine ? 'Fehler: ' + e.message
-    : 'Offline – diese Ansicht ist nicht gespeichert. Offline verfügbar sind Mappen, die du „offline gespeichert“ hast.'));
+    : 'Offline – diese Ansicht ist nicht gespeichert. Offline verfügbar ist, was du mit „⬇ Offline speichern“ gesichert hast (siehe „Offline gespeichert“ links).'));
 }
 
 function viewTitle() {
@@ -387,6 +413,7 @@ function viewTitle() {
   if (v.type === 'folder') return v.id.split('/').slice(1).join(' › ') || (S.info.sources.find((s) => s.key === v.id)?.label ?? v.id);
   if (v.type === 'shares') return 'Freigaben';
   if (v.type === 'tree') return 'Struktur';
+  if (v.type === 'offline') return 'Offline gespeichert';
   if (v.type === 'list') return S.listData?.list.name || 'Mappe';
   return '';
 }
@@ -409,7 +436,7 @@ function renderHead() {
   const items = currentItems();
   if (S.view.type === 'list') {
     const L = S.listData.list;
-    const off = offlineLists().has(String(L.id));
+    const off = offlineLists().has(String(L.id)) || !!findPack('list:' + L.id);
     acts.push(
       h('button', { class: 'btn sm', onclick: () => makeOffline(L, S.listData.items) }, off ? '⬇ Offline aktualisieren' : '⬇ Offline speichern'));
     // Mappe eines anderen Benutzers: nur ansehen
@@ -424,7 +451,14 @@ function renderHead() {
       h('button', { class: 'btn sm', title: 'Stück ohne Noten als Hinweis eintragen (z. B. auswendig gespielt)', onclick: () => textItemDialog(null, L) }, '📝 Ohne Noten'),
       h('button', { class: 'btn sm', onclick: () => listMenu(L) }, '⋯'),
     );
+  } else if (S.view.type === 'offline') {
+    // Verwaltung steht in der Liste selbst
   } else if (S.view.type !== 'shares' && S.view.type !== 'tree') {
+    if (canOffline() && !S.offlineResult && S.total && S.view.type !== 'hidden') {
+      const key = viewPackKey();
+      acts.push(h('button', { class: 'btn sm quiet', title: 'Alles, was diese Ansicht zeigt (samt Filter und Suche), auf diesem Gerät speichern – geht dann auch ohne Internet',
+        onclick: () => savePack({ key, type: 'view', name: viewPackName(), params: searchParams() }) }, findPack(key) ? '⬇ Offline aktualisieren' : `⬇ Offline speichern (${S.total})`));
+    }
     acts.push(h('button', { class: 'btn sm' + (S.picking ? ' primary' : ' quiet'), onclick: () => { S.picking = !S.picking; S.picked.clear(); renderHead(); renderRows(); } },
       S.picking ? `✓ ${S.picked.size} ausgewählt` : '☐ Auswählen'));
     if (S.picking && items.length) {
@@ -493,6 +527,7 @@ function renderFolderBar() {
     h('div', { class: 'crumbs' },
       S.info.can_upload ? h('button', { class: 'btn sm', title: 'Noten in diesen Ordner hochladen', onclick: () => startUpload([], { folder: v.id }) }, '⤒ Hier hochladen') : null,
       S.info.can_upload ? h('button', { class: 'btn sm', title: 'Neuen Unterordner anlegen', onclick: () => newSubfolder(v.id) }, '+ Unterordner') : null,
+      h('button', { class: 'btn sm', title: 'Diesen Ordner samt Unterordnern per Link freigeben', onclick: () => shareDialog(null, null, v.id) }, '🔗 Freigeben'),
       folderPrivateBtn(v.id)),
     subs.length ? h('div', { class: 'subfolders' }, h('span', { class: 'muted' }, 'Unterordner:'),
       ...subs.map((f) => h('button', { class: 'chip', onclick: () => setView({ type: 'folder', id: f.path }) }, '📁 ' + f.name, h('small', {}, f.n)))) : null,
@@ -523,7 +558,7 @@ async function newSubfolder(parent) {
 function renderFilters() {
   const I = S.info;
   const box = $('filters');
-  if (S.view.type === 'shares' || S.view.type === 'tree') return box.replaceChildren();
+  if (S.view.type === 'shares' || S.view.type === 'tree' || S.view.type === 'offline') return box.replaceChildren();
   const chip = (set, key, label, n) => h('button', {
     class: 'chip' + (set.has(key) ? ' on' : ''),
     onclick: () => { set.has(key) ? set.delete(key) : set.add(key); S.view.type === 'list' ? renderList() : refresh(); },
@@ -686,6 +721,7 @@ function renderRows() {
   }
   const rows = items.map((it, i) => rowNode(it, i, null));
   if (S.total > items.length) rows.push(h('button', { class: 'btn more', onclick: () => { S.limit += 400; refresh(true); } }, `Weitere ${S.total - items.length} laden`));
+  if (S.offlineResult) rows.unshift(h('div', { class: 'off-note' }, '📴 Kein Internet – du siehst nur, was offline gespeichert ist.'));
   res.replaceChildren(...rows);
 }
 
@@ -862,39 +898,92 @@ async function listMenu(L) {
 }
 
 // --------------------------------------------------------------- Offline
+// Mappe offline: Dateien über offline.js, dazu der Mappeninhalt im Cache des Service Workers
 async function makeOffline(L, items) {
-  if (!('caches' in window)) return toast('Dieser Browser kann nichts offline speichern.');
-  const cache = await caches.open(FILE_CACHE);
-  const urls = items.filter((i) => i.url).flatMap((i) => [i.url, i.thumb].filter(Boolean));
-  let n = 0, fail = 0;
-  for (const u of urls) {
-    try {
-      const r = await fetch(u, { cache: 'reload' });
-      if (r.ok) await cache.put(u, r); else fail++;
-    } catch { fail++; }
-    n++;
-    if (n % 5 === 0) toast(`Offline speichern … ${n}/${urls.length}`, 5000);
-  }
-  // Listeninhalt selbst wird vom Service Worker mitgespeichert
+  if (!await savePack({ key: 'list:' + L.id, type: 'list', name: L.name, listId: L.id, items })) return;
   await fetch('api.php?' + new URLSearchParams({ a: 'list_items', id: L.id })).catch(() => {});
   const set = offlineLists();
   set.add(String(L.id));
   localStorage.setItem('nm.offline', JSON.stringify([...set]));
-  if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   renderNav();
   renderHead();
-  toast(fail ? `Offline gespeichert, ${fail} Dateien fehlgeschlagen` : `„${L.name}“ ist jetzt offline verfügbar`, 3500);
+}
+
+function unmarkList(id) {
+  const set = offlineLists();
+  set.delete(String(id));
+  localStorage.setItem('nm.offline', JSON.stringify([...set]));
 }
 
 async function dropOffline(L, items) {
-  const cache = await caches.open(FILE_CACHE);
-  for (const i of items) { if (i.url) await cache.delete(i.url); }
-  const set = offlineLists();
-  set.delete(String(L.id));
-  localStorage.setItem('nm.offline', JSON.stringify([...set]));
+  if (findPack('list:' + L.id)) await removePack('list:' + L.id);
+  else {   // ältere Offline-Kopie (vor den Paketen)
+    const cache = await caches.open(FILE_CACHE);
+    for (const i of items) { if (i.url) await cache.delete(i.url); }
+  }
+  unmarkList(L.id);
   renderNav();
   renderHead();
   toast('Offline-Kopie entfernt');
+}
+
+/** Schlüssel und Name für „diese Ansicht offline speichern“ (Sortierung egal) */
+function viewPackKey() {
+  const p = searchParams();
+  delete p.sort;
+  return 'view:' + JSON.stringify(Object.entries(p).filter(([, v]) => v !== '' && v !== undefined).sort());
+}
+function viewPackName() {
+  const p = searchParams();
+  const lab = (k) => S.info.sources.find((s) => s.key === k)?.label || k;
+  const parts = [S.view.type === 'all' ? (p.src ? p.src.split(',').map(lab).join(' + ') : 'Alles') : viewTitle()];
+  if (p.dance) parts.push(p.dance.replace(/,/g, ' + '));
+  if (p.tag) parts.push(p.tag.replace(/,/g, ' + '));
+  if (p.q) parts.push(`„${p.q}“`);
+  return parts.join(' · ');
+}
+
+async function refreshPack(p) {
+  if (p.type === 'list') {
+    const d = await api('list_items', { id: p.listId }).catch((e) => toast(e.message));
+    if (d) await makeOffline(d.list, d.items);
+  } else {
+    await savePack({ key: p.key, type: p.type, name: p.name, params: p.params });
+  }
+}
+
+/** Ansicht „Offline gespeichert“: gespeicherte Pakete verwalten, darunter alle gespeicherten Stücke */
+async function showOffline() {
+  S.listData = null;
+  S.offlineResult = false;
+  const items = filterOffline(await offlineItems(), { q: S.q });
+  S.items = items.slice(0, S.limit);
+  S.total = items.length;
+  renderHead();
+  renderFilters();
+  const ps = packs();
+  const est = await navigator.storage?.estimate?.().catch(() => null);
+  const icon = { file: '📄', list: '☰', view: '📁', all: '♫' };
+  const box = h('div', { class: 'off-box' },
+    h('div', { class: 'off-top' },
+      h('b', {}, ps.length ? (ps.length === 1 ? '1 Speicherung' : `${ps.length} Speicherungen`) : 'Noch nichts offline gespeichert'),
+      est?.usage ? h('span', { class: 'hint' }, `belegt ca. ${fmtBytes(est.usage)}` + (est.quota ? ` · frei ca. ${fmtBytes(est.quota - est.usage)}` : '')) : null,
+      navigator.onLine ? h('button', { class: 'btn sm primary', title: 'Die ganze Sammlung auf diesem Gerät speichern (vorher kommt eine Größenangabe)',
+        onclick: () => savePack({ key: 'all', type: 'all', name: 'Alles', params: { q: '', in: 'title' } }) }, findPack('all') ? '↻ Alles aktualisieren' : '⬇ Alles offline speichern') : null),
+    ps.length ? null : h('p', { class: 'hint' }, 'So geht’s: eine Mappe, einen Ordner oder eine Kategorie (Filter oben) öffnen und oben „⬇ Offline speichern“ tippen – oder bei einem einzelnen Stück in den Details. Dann ist es auch ohne Internet da.'),
+    ...ps.map((p) => h('div', { class: 'off-pack' },
+      h('span', { class: 'ic' }, icon[p.type] || '⬇'),
+      h('div', { class: 'off-name' }, p.name,
+        h('small', {}, `${p.n === 1 ? '1 Stück' : p.n + ' Stücke'} · ${fmtBytes(p.bytes)} · ${new Date(p.at).toLocaleDateString('de-AT')}` + (p.fail ? ` · ${p.fail} fehlgeschlagen` : ''))),
+      navigator.onLine && p.type !== 'file' ? h('button', { class: 'btn sm', title: 'Aktualisieren – Neues dazuladen', onclick: () => refreshPack(p) }, '↻') : null,
+      h('button', { class: 'btn sm', title: 'Offline-Kopie entfernen (am Server bleibt alles)', onclick: async () => {
+        await removePack(p.key);
+        if (p.type === 'list') unmarkList(p.listId);
+        toast('Offline-Kopie entfernt');
+      } }, '✕'))));
+  const rows = S.items.map((it, i) => rowNode(it, i, null));
+  if (S.total > S.items.length) rows.push(h('button', { class: 'btn more', onclick: () => { S.limit += 400; refresh(true); } }, `Weitere ${S.total - S.items.length} zeigen`));
+  $('results').replaceChildren(box, ...(S.total ? [h('h4', { class: 'off-h' }, S.q ? `Gespeichert – Treffer für „${S.q}“` : 'Gespeicherte Stücke'), ...rows] : []));
 }
 
 // --------------------------------------------------------------- Details
@@ -943,6 +1032,11 @@ async function openDetail(it) {
       h('button', { class: 'btn', onclick: () => addFromDetail([f.uid]) }, '+ Zur Mappe'),
       f.url ? h('button', { class: 'btn', onclick: () => shareDialog(f) }, '⤴ Senden / Teilen') : null,
       f.url ? h('a', { class: 'btn', href: f.url + '&dl=1', download: f.name }, '⬇ Laden') : null,
+      f.url && canOffline() ? (findPack('file:' + f.uid)
+        ? h('button', { class: 'btn', title: 'Ist offline gespeichert – tippen zum Entfernen', onclick: async () => { await removePack('file:' + f.uid); toast('Offline-Kopie entfernt'); openDetail(it); } }, '📴 ✓ offline')
+        : h('button', { class: 'btn', title: 'Dieses Stück auf dem Gerät speichern – geht dann auch ohne Internet', onclick: async () => {
+          if (await savePack({ key: 'file:' + f.uid, type: 'file', name: f.title, items: [{ ...it, ...f }] })) openDetail(it);
+        } }, '📴 Offline speichern')) : null,
       h('button', { class: 'btn', title: 'Angaben korrigieren', onclick: () => editDialog(f) }, '✎'),
       // in einer Mappe geöffnet: Eintrag aus dieser Mappe nehmen (die Noten selbst bleiben)
       S.view.type === 'list' && it.item ? h('button', { class: 'btn danger', title: 'Aus dieser Mappe entfernen – die Noten bleiben erhalten', onclick: async () => {
@@ -1157,11 +1251,12 @@ async function editDialog(f, { quiet = false } = {}) {
 }
 
 // --------------------------------------------------------------- Teilen
-async function shareDialog(file, list = null) {
+async function shareDialog(file, list = null, folder = null) {
   const canFile = file && navigator.canShare;
+  const folderName = folder ? folder.split('/').map((x, i) => i ? x : (S.info.sources.find((s) => s.key === x)?.label || x)).join(' › ') : '';
   const noteInp = h('input', { type: 'text', maxlength: 200, placeholder: 'Bemerkung, z. B. „für Franz“ (nur für dich sichtbar)' });
   const act = await dialog((done) => [
-    h('h3', {}, list ? `Mappe „${list.name}“ für Mitspieler freigeben` : `„${file.title}“ senden`),
+    h('h3', {}, folder ? `Ordner „${folderName}“ freigeben` : list ? `Mappe „${list.name}“ für Mitspieler freigeben` : `„${file.title}“ senden`),
     noteInp,
     h('div', { class: 'pick' },
       canFile ? h('button', { class: 'btn primary', onclick: () => done('file') }, '📎 Datei direkt senden (WhatsApp, Mail …)') : null,
@@ -1170,8 +1265,10 @@ async function shareDialog(file, list = null) {
       h('button', { class: 'btn', onclick: () => done(7) }, '🔗 Link erstellen – 7 Tage gültig'),
       h('button', { class: 'btn', onclick: () => done(30) }, '🔗 Link erstellen – 30 Tage gültig'),
       h('button', { class: 'btn', onclick: () => done(0) }, '🔗 Link erstellen – unbegrenzt')),
-    h('p', { style: 'font-size:12px;color:var(--muted)' }, list
-      ? 'Mitspieler öffnen den Link (z. B. per WhatsApp), wählen einmal ihr Instrument und sehen die Mappe mit ihrer Stimme – ohne Konto. Bitte nur für die eigene Gruppe (Urheberrecht).'
+    h('p', { style: 'font-size:12px;color:var(--muted)' }, folder
+      ? 'Wer den Link hat, sieht alle Dateien dieses Ordners samt Unterordnern ohne Anmeldung – auch was später dazukommt. Bitte nur für die eigene Gruppe (Urheberrecht).'
+      : list
+      ?'Mitspieler öffnen den Link (z. B. per WhatsApp), wählen einmal ihr Instrument und sehen die Mappe mit ihrer Stimme – ohne Konto. Bitte nur für die eigene Gruppe (Urheberrecht).'
       : 'Wer den Link hat, kann diese Datei ohne Anmeldung ansehen und laden.'),
     h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen')),
   ]);
@@ -1186,9 +1283,13 @@ async function shareDialog(file, list = null) {
     return;
   }
   const note = noteInp.value.trim();
-  const r = await api('share_create', {}, list ? { kind: 'list', ref: String(list.id), days: act, note } : { kind: 'file', ref: file.key || file.sha1, days: act, note });
+  let r;
+  try {
+    r = await api('share_create', {}, folder ? { kind: 'folder', ref: folder, days: act, note }
+      : list ? { kind: 'list', ref: String(list.id), days: act, note } : { kind: 'file', ref: file.key || file.sha1, days: act, note });
+  } catch (e) { return toast(e.message); }
   const url = new URL(r.url, location.href).href;
-  const title = list ? list.name : file.title;
+  const title = folder ? folder.split('/').pop() : list ? list.name : file.title;
   if (navigator.share && matchMedia('(pointer: coarse)').matches) {
     try { await navigator.share({ title, url }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -1214,10 +1315,10 @@ async function showShares() {
     const url = new URL('share.html?t=' + s.token, location.href).href;
     const expired = s.expires && new Date(s.expires.replace(' ', 'T') + 'Z') < new Date();
     return h('div', { class: 'row', style: 'cursor:default' },
-      h('div', { class: 'thumb' }, s.kind === 'list' ? '☰' : '♫'),
+      h('div', { class: 'thumb' }, s.kind === 'list' ? '☰' : s.kind === 'folder' ? '📁' : '♫'),
       h('div', { class: 'r-main' },
         h('div', { class: 'r-title' }, s.title, s.note ? h('span', { class: 'muted', style: 'font-weight:normal' }, ' – ' + s.note) : null),
-        h('div', { class: 'r-sub' }, h('span', { class: 'badge' }, s.kind === 'list' ? 'Mappe' : 'Datei'),
+        h('div', { class: 'r-sub' }, h('span', { class: 'badge' }, s.kind === 'list' ? 'Mappe' : s.kind === 'folder' ? 'Ordner' : 'Datei'),
           h('span', {}, expired ? 'abgelaufen' : s.expires ? 'gültig bis ' + s.expires.slice(0, 10) : 'unbegrenzt'),
           h('span', {}, `${s.hits}× geöffnet`))),
       h('button', { class: 'btn sm', onclick: async () => { await navigator.clipboard.writeText(url); toast('Link kopiert'); } }, 'Kopieren'),
@@ -1486,6 +1587,12 @@ async function fillRateBar(bar, it, pages) {
     const title = h('input', { class: 'rb-title', type: 'text', value: part.title, title: 'Titel ändern',
       onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') { e.target.value = part.title; e.target.blur(); } },
       onchange: (e) => { const v = e.target.value.trim(); if (v && v !== part.title) onTitle(v); else e.target.value = part.title; } });
+    // Seite mitten in einem Stück (z. B. Inhaltsverzeichnis unvollständig): Stück hier teilen
+    const sp = isHeft(it) && !whole && part.from ? pages.find((q) => q > part.from && q <= (part.to || part.from)) : null;
+    const split = sp
+      ? h('button', { class: 'rb-add', title: `„${part.title}“ endet dann auf Seite ${sp - 1}`,
+        onclick: async () => { await createPartDialog(it, sp); fillRateBar(bar, it, pagesNow()); } }, `+ Ab Seite ${sp} beginnt ein anderes Stück`)
+      : null;
     return h('div', { class: 'rb-card' },
       isHeft(it) && !whole ? h('div', { class: 'rb-page' }, `Seite ${part.from || page}${part.to > part.from ? '–' + part.to : ''}`) : null,
       title,
@@ -1493,7 +1600,8 @@ async function fillRateBar(bar, it, pages) {
         await rateItem(part, r, part.uid === it.uid ? it : null);
         if (part.uid === it.uid) it.rating = r;
       })),
-      h('dl', { class: 'kv kv-edit rb-kv' }, ...inlineFields(part, part.uid === it.uid ? it : null)));
+      h('dl', { class: 'kv kv-edit rb-kv' }, ...inlineFields(part, part.uid === it.uid ? it : null)),
+      split);
   });
   if (tg.length === 1 && tg[0].whole) rows.push(h('div', { class: 'rb-card' }, h('div', { class: 'rb-t' }, 'Mehrere Stücke in dieser Datei?'),
     h('button', { class: 'rb-add', onclick: async () => { await createPartDialog(it, pages[0]); fillRateBar(bar, it, pagesNow()); } }, `+ Stück ab Seite ${pages[0]} eintragen`)));
@@ -1514,6 +1622,17 @@ async function editInViewer(it, pages) {
     t = pick;
   }
   if (!t.part) { await createPartDialog(it, t.page); return { part: true }; }
+  const sp = !t.whole && t.part.from ? pages.find((q) => q > t.part.from && q <= (t.part.to || t.part.from)) : null;
+  if (sp) {
+    const how = await dialog((done) => [h('h3', {}, 'Was bearbeiten?'),
+      h('div', { class: 'pick' },
+        h('button', { class: 'btn', onclick: () => done('edit') }, `✎ Angaben von „${t.part.title}“`),
+        h('button', { class: 'btn', onclick: () => done('split') }, `+ Ab Seite ${sp} beginnt ein anderes Stück`)),
+      h('p', { class: 'hint' }, `„${t.part.title}“ geht laut Inhalt von Seite ${t.part.from} bis ${t.part.to}. Stimmt das nicht, hier das nächste Stück eintragen – „${t.part.title}“ endet dann auf Seite ${sp - 1}.`),
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'))]);
+    if (!how) return null;
+    if (how === 'split') { await createPartDialog(it, sp); return { part: true }; }
+  }
   if (t.whole) {
     const how = await dialog((done) => [h('h3', {}, 'Was bearbeiten?'),
       h('div', { class: 'pick' },

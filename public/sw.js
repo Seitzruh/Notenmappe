@@ -1,11 +1,11 @@
 // Notenmappe – © 2026 Helmut Seitz und Mitwirkende – AGPL-3.0-or-later, siehe LICENSE und NOTICE.md
 // Notenmappe – Service Worker: App offline starten, gespeicherte Listen offline anzeigen.
-const SHELL = 'nm-shell-v37';
+const SHELL = 'nm-shell-v43';
 const API = 'nm-api';
 const FILES = 'nm-files';
 const THUMBS = 'nm-thumbs';
 const SHELL_FILES = [
-  './', 'index.html', 'share.html', 'style.css', 'app.js', 'viewer.js', 'upload.js', 'install.js', 'icon.svg', 'manifest.webmanifest',
+  './', 'index.html', 'share.html', 'style.css', 'app.js', 'viewer.js', 'upload.js', 'offline.js', 'install.js', 'icon.svg', 'manifest.webmanifest',
   'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
 ];
 
@@ -24,8 +24,11 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
-  if (req.headers.has('range')) return;              // Video-Streaming direkt
   const p = url.pathname;
+  if (req.headers.has('range')) {                    // Video-Streaming: direkt, außer die Datei ist offline gespeichert
+    if (p.endsWith('/file.php') && !url.searchParams.has('thumb')) e.respondWith(rangeFromCache(req));
+    return;
+  }
 
   if (p.endsWith('/api.php')) {
     const a = url.searchParams.get('a');
@@ -70,6 +73,24 @@ async function cacheFirst(req, name, store) {
   const res = await fetch(req);
   if (store && res.ok) (await caches.open(name)).put(req, res.clone());
   return res;
+}
+
+/** Teil einer offline gespeicherten Datei liefern (Videos fragen stückweise an) */
+async function rangeFromCache(req) {
+  const hit = await caches.match(req.url, { ignoreVary: true });
+  if (!hit) return fetch(req);
+  const blob = await hit.blob();
+  const size = blob.size;
+  const m = /bytes=(\d*)-(\d*)/.exec(req.headers.get('range') || '');
+  let start = m && m[1] ? +m[1] : 0;
+  let end = m && m[2] ? +m[2] : size - 1;
+  if (m && !m[1] && m[2]) { start = Math.max(0, size - +m[2]); end = size - 1; }
+  end = Math.min(end, size - 1);
+  if (start > end) return new Response('', { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+  return new Response(blob.slice(start, end + 1), { status: 206, headers: {
+    'Content-Type': hit.headers.get('Content-Type') || 'application/octet-stream',
+    'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(end - start + 1), 'Accept-Ranges': 'bytes',
+  } });
 }
 
 async function staleWhileRevalidate(req, name) {

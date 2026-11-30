@@ -17,7 +17,7 @@ AddType application/wasm .wasm
     Header set Cache-Control "no-cache"
   </Files>
   # App-Dateien immer frisch prüfen (sonst laufen nach Updates alte und neue Teile gemischt)
-  <FilesMatch "^(index|share)\.html$|^(app|viewer|upload|install)\.js$|\.css$|^manifest\.webmanifest$">
+  <FilesMatch "^(index|share)\.html$|^(app|viewer|upload|install|offline)\.js$|\.css$|^manifest\.webmanifest$">
     Header set Cache-Control "no-cache"
   </FilesMatch>
 </IfModule>

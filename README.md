@@ -28,6 +28,10 @@ Videos vom Lehrer im Chat. Die Notenmappe sammelt alles an einer Stelle und hat 
 Deine Stücke landen nicht irgendwo in einer fremden Cloud, sondern auf deinem eigenen Webspace.
 Nur du entscheidest, wer sie sehen darf.
 
+**Keine KI liest deine Noten.** Künstliche Intelligenz wurde nur zum Programmieren der App verwendet
+(siehe unten). Die fertige Notenmappe schickt nichts an eine KI oder an andere fremde Dienste:
+Deine Noten, Mappen und Videos bleiben privat. Auch die Texterkennung läuft nur auf deinem eigenen Gerät.
+
 - **Üblicher Weg:** ein günstiger Webspace bei einem Hoster, etwa 1 bis 5 € im Monat.
 - **Alternative dazu:** Wer zu Hause schon einen Homeserver oder ein NAS laufen hat, kann die Notenmappe
   stattdessen dort betreiben. Dann liegen die Stücke bei dir zu Hause
@@ -136,6 +140,10 @@ Die Notenmappe wurde **vollständig mit [Claude Code](https://claude.com/claude-
 KI-Programmierwerkzeug von Anthropic. Das betrifft den ganzen Code, die Skripte und die Anleitungen. Die Ideen,
 Anforderungen und Tests kommen von Musikern aus der Praxis. Programmiert wurde im Gespräch: beschreiben,
 was gebraucht wird, Claude Code setzt es um, ausprobieren, nachbessern.
+
+**Wichtig:** Die KI war nur das Werkzeug zum Programmieren. Die App selbst enthält keine KI und hat keine
+Verbindung zu Anthropic oder einem anderen KI-Anbieter. Niemand außer dir und den Leuten, denen du etwas
+freigibst, bekommt deine Noten zu sehen.
 
 ## Mitmachen
 

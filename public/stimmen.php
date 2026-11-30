@@ -301,6 +301,50 @@ const DEFAULT_CATS = ['gs' => 'Griffschrift', 'noten' => 'Noten', 'texte' => 'Li
 /** Kategorien, die immer angeboten werden (auch leer), z. B. zum Hochladen */
 const ALWAYS_CATS = ['audio', 'videos', 'sonstiges'];
 
+/**
+ * Alle Dateien eines Ordners samt Unterordnern (für Ordner-Freigaben): Sammlung am Server, Uploads und
+ * hierher verknüpfte Dateien. Ergebnis: Liste von [Datei-Zeile, Ordner in dem sie hier erscheint], sortiert.
+ */
+function folder_tree_files(string $folder, string $sharer = ''): array
+{
+    $in = fn(string $f) => $f === $folder || str_starts_with($f, $folder . '/');
+    // Freigabe eines Mitbenutzers: Privates anderer bleibt draußen (der Besitzer – '' – darf alles freigeben)
+    $foreign = function (array $r, string $where) use ($sharer): bool {
+        if ($sharer === '') return false;
+        $u = private_rules()['f'][$r['sha1']] ?? null;
+        if ($u !== null && $u !== $sharer) return true;
+        foreach ([$where, (string)$r['folder']] as $fo) { $u = private_folder_owner($fo); if ($u !== null && $u !== $sharer) return true; }
+        return false;
+    };
+    $out = [];
+    $seen = [];
+    $add = function (array $r, string $where) use (&$out, &$seen, $foreign) {
+        if (isset($seen[$r['sha1']]) || isset(hidden_keys()[$r['key'] ?? $r['sha1']]) || $foreign($r, $where)) return;
+        $seen[$r['sha1']] = 1;
+        $out[] = [$r, $where];
+    };
+    $q = idx()->prepare('select * from files where parent is null and (folder = ? or substr(folder, 1, ?) = ?) order by folder, title');
+    $q->execute([$folder, mb_strlen($folder) + 1, $folder . '/']);
+    foreach ($q->fetchAll() as $r) if (!in_array($r['src'], hidden_srcs(), true)) $add($r, $r['folder']);
+    foreach (upload_rows() as $r) if ($in($r['folder'])) $add($r, $r['folder']);
+    // verknüpfte Dateien (gelöschte Dubletten bzw. zweiter Ordner)
+    $bySha = null;
+    foreach (merged() as $sha => $lst) foreach ($lst as [$mf]) {
+        if (!$in((string)$mf) || isset($seen[$sha])) continue;
+        $f = idx()->prepare('select * from files where sha1=? and parent is null order by id limit 1');
+        $f->execute([$sha]);
+        $r = $f->fetch();
+        if ($r && in_array($r['src'], hidden_srcs(), true)) $r = null;
+        if (!$r) {
+            $bySha ??= array_column(upload_rows(), null, 'sha1');
+            $r = $bySha[$sha] ?? null;
+        }
+        if ($r) $add($r, (string)$mf);
+    }
+    usort($out, fn($a, $b) => [$a[1], mb_strtolower($a[0]['title'])] <=> [$b[1], mb_strtolower($b[0]['title'])]);
+    return $out;
+}
+
 /** sha1 aller Dateien, die eine Mappen-Freigabe zeigen darf (alle Stimmen der Stücke) */
 function list_share_shas(int $listId): array
 {

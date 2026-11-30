@@ -13,6 +13,9 @@ const DANCES = [
 const CAT_INSTRUMENT = { gs: 'Steirische', gitarre: 'Gitarre', texte: 'Gesang' };
 const IMG_MAX = 2400;          // längste Seite der Fotos in Pixel
 const THUMB_W = 360;
+const VIDEO_MAX = 1280;          // längste Seite der Videos beim Verkleinern (720p)
+const VIDEO_BITRATE = 2_000_000; // Bild-Datenrate der verkleinerten Videos (Bit/s)
+const canShrink = typeof VideoEncoder !== 'undefined';   // Browser kann Videos verkleinern
 
 let D = null;   // { api, dialog, h, toast, info, onDone }
 export function initUpload(deps) { D = deps; }
@@ -406,7 +409,7 @@ export async function uploadDialog(files = [], opts = {}) {
         h('li', {}, 'Die App liest selbst aus, was geht: Titel, Text (bei Fotos und Scans per Texterkennung), Tanzart, Suchbegriffe wie „Weihnachten“ oder „Lied“. Das läuft nur auf deinem Gerät.'),
         h('li', {}, 'Kurz die Titel prüfen. Tanzart und Suchbegriffe oben gelten für alle, je Stück kannst du ergänzen.'),
         h('li', {}, 'Gibt es das Stück schon (z. B. als Gitarrenstimme), wird es angezeigt – dann als weitere Stimme dazulegen.')),
-      h('div', { class: 'hint' }, 'Tipp: Mehrere Fotos von einem Stück → „mehrere Fotos = ein Stück“ anhaken. Videos bitte nicht hochladen.'));
+      h('div', { class: 'hint' }, 'Tipp: Mehrere Fotos von einem Stück → „mehrere Fotos = ein Stück“ anhaken. Videos werden vor dem Hochladen auf 720p verkleinert – dabei die Seite offen lassen.'));
     function refreshAuto() {
       for (const e of state.entries) if (e.analysis && !e.analysis.busy && !e.touched.tags) e.tags = autoTags(e.title, e.text, state.folder).join(', ');
       draw(true);
@@ -417,10 +420,10 @@ export async function uploadDialog(files = [], opts = {}) {
     let pending = [];   // alle gewählten Dateien in Reihenfolge
     async function addFiles(fs) {
       const max = info.upload_total_max || 500 * 1048576;
-      const tooBig = fs.filter((f) => f.size > max);
+      const tooBig = fs.filter((f) => f.size > max && !(isVideo(f) && canShrink));   // Videos werden erst verkleinert
       if (tooBig.length) {
         toast(`Zu groß (höchstens ${Math.round(max / 1048576)} MB): ` + tooBig.map((f) => `${f.name} (${Math.round(f.size / 1048576)} MB)`).join(', ')
-          + (tooBig.some(isVideo) ? ' – Tipp: Video kürzen oder in 720p aufnehmen' : ''), 7000);
+          + (tooBig.some(isVideo) ? ' – Tipp: Video in Chrome oder Edge hochladen, die verkleinern es vorher' : ''), 7000);
       }
       const odd = fs.filter((f) => !tooBig.includes(f) && !isVideo(f) && !(/^(application\/pdf|image\/|audio\/)/.test(f.type) || /\.(pdf|jpe?g|png|webp|heic|mp3|m4a)$/i.test(f.name)));
       if (odd.length) toast('Nicht unterstützt: ' + odd.map((f) => f.name).join(', ') + ' (PDF, Foto, Audio, Video)', 5000);
@@ -497,7 +500,7 @@ export async function uploadDialog(files = [], opts = {}) {
             e.thumb = await thumbFromCanvas(c);
             e.thumbUrl = URL.createObjectURL(e.thumb);
           } catch { /* Vorschau ist nur Beiwerk – z. B. HEVC am PC nicht abspielbar */ }
-          e.msg = `${Math.round(e.files[0].size / 1048576)} MB`;
+          e.msg = `${Math.round(e.files[0].size / 1048576)} MB` + (canShrink ? ' – wird beim Hochladen verkleinert' : '');
           e.analysis = {};
         } else {
           e.analysis = {};
@@ -623,6 +626,20 @@ export async function uploadDialog(files = [], opts = {}) {
             }
             pages = imgs.length;
           }
+          if (e.kind === 'video') {
+            let shown = -1;
+            const small = await shrinkVideo(file, (p) => {
+              const pc = Math.round(p * 100);
+              if (pc !== shown) { shown = pc; e.msg = `wird verkleinert … ${pc} % (Seite offen lassen)`; draw(); }
+            });
+            if (small) {
+              e.shrunk = ` (verkleinert von ${mb(file.size)} auf ${mb(small.size)})`;
+              file = small;
+              name = name.replace(/\.[^.]+$/, '') + '.mp4';
+            } else if (file.size > (info.upload_total_max || 500 * 1048576)) {
+              throw new Error(`Video zu groß (${mb(file.size)}) und ließ sich hier nicht verkleinern – in Chrome oder Edge versuchen`);
+            }
+          }
           const meta = JSON.stringify({
             name, title: e.title.trim(), cat: state.cat, folder, instrument: e.instrument,
             dance: e.touched.dance ? e.dance : (state.dance || e.dance),
@@ -643,7 +660,7 @@ export async function uploadDialog(files = [], opts = {}) {
             r = await chunkedUpload(file, name, meta, e.thumb, Math.max(1048576, Math.min(8 * 1048576, perRequest - (e.thumb?.size || 0))), progress);
           }
           e.status = 'ok';
-          e.msg = r.exists ? '✓ war schon vorhanden' + (r.linked ? ' – wird jetzt auch in diesem Ordner gezeigt' : '') + (r.added ? ' – in die Mappe gelegt' : '') : '✓ hochgeladen';
+          e.msg = r.exists ? '✓ war schon vorhanden' + (r.linked ? ' – wird jetzt auch in diesem Ordner gezeigt' : '') + (r.added ? ' – in die Mappe gelegt' : '') : '✓ hochgeladen' + (e.shrunk || '');
           r.exists ? dup++ : ok++;
           items.push(r.item);
         } catch (err) {
@@ -692,6 +709,48 @@ export async function uploadDialog(files = [], opts = {}) {
 const clean = (p) => p.split('/').map((x) => x.trim()).filter(Boolean).join('/');
 
 const isVideo = (f) => f.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(f.name);
+
+const mb = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(1).replace('.', ',') + ' GB' : Math.max(1, Math.round(n / 1048576)) + ' MB';
+
+/**
+ * Video im Browser auf 720p (H.264/AAC, MP4) verkleinern – mit Mediabunny über WebCodecs, nichts geht an fremde Dienste.
+ * Gibt die kleinere Datei zurück oder null (Browser kann es nicht, Video ist schon klein, Fehler) → dann Original.
+ */
+async function shrinkVideo(file, onProgress) {
+  if (!canShrink) return null;
+  let input = null, wake = null;
+  try {
+    const M = await import('./vendor/mediabunny/mediabunny.min.mjs');
+    input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
+    const vt = await input.getPrimaryVideoTrack();
+    if (!vt) return null;
+    const dw = vt.displayWidth, dh = vt.displayHeight, dur = await input.computeDuration();
+    const s = Math.min(1, VIDEO_MAX / Math.max(dw, dh));
+    if (s === 1 && dur > 0 && file.size * 8 / dur < VIDEO_BITRATE * 1.5) return null;   // schon klein genug
+    const even = (x) => Math.max(2, Math.round(x / 2) * 2);
+    const width = even(dw * s), height = even(dh * s);
+    if (!(await M.canEncodeVideo('avc', { width, height, bitrate: VIDEO_BITRATE }))) return null;
+    const output = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new M.BufferTarget() });
+    const conv = await M.Conversion.init({
+      input, output, tracks: 'primary', showWarnings: false,
+      video: { width, height, fit: 'contain', codec: 'avc', bitrate: VIDEO_BITRATE },
+      audio: { codec: 'aac' },   // AAC vom Handy wird nur kopiert
+    });
+    // ohne Ton wäre ein Lernvideo wertlos → lieber das Original
+    if (!conv.isValid || conv.discardedTracks.some((d) => d.reason !== 'discarded_by_user')) return null;
+    if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen').catch(() => null);   // Bildschirm nicht abschalten
+    conv.onProgress = (p) => onProgress(p);
+    await conv.execute();
+    const blob = new Blob([output.target.buffer], { type: 'video/mp4' });
+    return blob.size < file.size * 0.9 ? blob : null;
+  } catch (err) {
+    console.warn('Video verkleinern nicht möglich:', err);
+    return null;
+  } finally {
+    wake?.release().catch(() => {});
+    input?.dispose();
+  }
+}
 
 /** Ein Standbild (nach ca. 1 s) aus einem Video als Canvas – für die Vorschau */
 function videoFrame(file) {

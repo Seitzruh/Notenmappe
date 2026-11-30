@@ -24,6 +24,7 @@
   .others .btn { font-size: 12px; padding: 2px 8px; }
   .miss { color: var(--danger); font-size: 12.5px; }
   #vwStar, #vwList, #vwShare { display: none; }
+  .grp { font-size: 15px; margin: 18px 0 6px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -113,13 +114,17 @@ function render() {
   $('acts').replaceChildren(
     playable.length ? h('button', { class: 'btn primary', onclick: () => openViewer(playable, 0) }, '📄 Ansehen' + (playable.length > 1 ? ` (${playable.length} Stücke)` : '')) : null,
     'caches' in window ? h('button', { class: 'btn', onclick: () => saveOffline(playable) }, localStorage.getItem('nm.share.off.' + token) ? '⬇ Offline aktualisieren' : '⬇ Offline speichern') : null);
-  $('list').replaceChildren(...items.map((it, i) => {
+  let group = '';
+  $('list').replaceChildren(...items.flatMap((it, i) => {
     const v = queue[i];
+    // Ordner-Freigabe: Überschrift je Unterordner
+    const head = it.group !== undefined && it.group !== group ? h('h3', { class: 'grp' }, '📁 ' + (it.group || D.title)) : null;
+    if (it.group !== undefined) group = it.group;
     const th = h('div', { class: 'thumb' });
     if (v?.thumb) th.append(h('img', { src: v.thumb, alt: '', loading: 'lazy' }));
     else th.textContent = v ? (v.ext || '').replace('.', '').toUpperCase() : '–';
     const others = it.voices.filter((x) => x !== v);
-    return h('div', { class: 'row', onclick: () => v && openViewer(playable, playable.indexOf(v)) },
+    return [head, h('div', { class: 'row', onclick: () => v && openViewer(playable, playable.indexOf(v)) },
       h('span', { class: 'nr' }, items.length > 1 ? i + 1 : ''), th,
       h('div', { class: 'r-main' },
         h('div', { class: 'r-title' }, it.title),
@@ -130,7 +135,7 @@ function render() {
         it.note ? h('div', { class: 'r-snip' }, '✎ ' + it.note) : null,
         others.length ? h('div', { class: 'others' }, h('small', { style: 'color:var(--muted)' }, v ? 'auch:' : 'vorhanden:'),
           ...others.map((o) => h('button', { class: 'btn sm', title: o.heft ? o.heft + ', S. ' + o.from : o.title, onclick: (e) => { e.stopPropagation(); openViewer([o], 0); } }, vLabel(o)))) : null),
-      v ? h('a', { class: 'btn sm', href: v.url + '&dl=1', download: v.name, onclick: (e) => e.stopPropagation(), title: 'Datei laden' }, '⬇') : null);
+      v ? h('a', { class: 'btn sm', href: v.url + '&dl=1', download: v.name, onclick: (e) => e.stopPropagation(), title: 'Datei laden' }, '⬇') : null)].filter(Boolean);
   }));
 }
 
@@ -158,9 +163,11 @@ try {
   if (D.error) throw new Error(D.error);
   // nur ein Instrument vorhanden → nicht fragen
   if (D.instruments.length < 2 && inst === null) inst = '*';
+  // Ordner: immer alles zeigen (gemerktes Instrument gilt hier nicht)
+  if (D.kind === 'folder') inst = '*';
   $('t').textContent = D.title;
   document.title = D.title;
-  $('s').textContent = (D.items.length === 1 ? '1 Stück' : D.items.length + ' Stücke')
+  $('s').textContent = (D.items.length === 1 ? (D.kind === 'folder' ? '1 Datei' : '1 Stück') : D.items.length + (D.kind === 'folder' ? ' Dateien' : ' Stücke'))
     + (D.expires ? ' · Link gültig bis ' + new Date(D.expires.replace(' ', 'T') + 'Z').toLocaleDateString('de-AT') : '');
   render();
 } catch (e) {

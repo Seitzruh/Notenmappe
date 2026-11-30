@@ -551,13 +551,21 @@ switch ($a) {
 
     // ----------------------------------------------------------- Freigaben
     case 'share_create':
-        $kind = $p('kind') === 'list' ? 'list' : 'file';
+        $kind = in_array($p('kind'), ['list', 'folder'], true) ? $p('kind') : 'file';
         $days = (int)$p('days', 30);
         $ref = (string)$p('ref');
         if ($kind === 'file') {
             $f = get_file_by(null, $ref);
             if (!$f) json_out(['error' => 'nicht gefunden'], 404);
             $title = present($f)['title'];
+        } elseif ($kind === 'folder') {
+            // ganzer Ordner samt Unterordnern (nur, was man selbst sehen darf)
+            $ref = clean_folder($ref);
+            if ($ref === '' || !in_array($ref, array_column(all_folders(), 'path'), true)) json_out(['error' => 'Ordner fehlt'], 404);
+            $po = private_folder_owner($ref);
+            if (!is_owner() && $po !== null && $po !== ukey()) json_out(['error' => 'Ordner fehlt'], 404);
+            $segs = explode('/', $ref);
+            $title = count($segs) > 1 ? end($segs) : (cat_labels()[$ref] ?? $ref);
         } else {
             $l = $U->prepare('select name from lists where id=? and user=?');
             $l->execute([(int)$ref, ukey()]);
@@ -1206,6 +1214,14 @@ function share_view(string $token): array
     if ($sh['kind'] === 'file') {
         $f = get_file_by(null, $sh['ref']);
         if ($f) { $pf = present($f); $items[] = ['title' => $pf['title'], 'dance' => $pf['dance'], 'voices' => [$fileOut($pf)]]; }
+    } elseif ($sh['kind'] === 'folder') {
+        // Ordner: jede Datei einzeln, gruppiert nach Unterordner (relativ zum freigegebenen Ordner)
+        $base = (string)$sh['ref'];
+        foreach (folder_tree_files($base, (string)($sh['user'] ?? '')) as [$f, $where]) {
+            $pf = present($f);
+            $items[] = ['title' => $pf['title'], 'dance' => $pf['dance'], 'voices' => [$fileOut($pf)],
+                'group' => str_replace('/', ' › ', ltrim(substr($where, strlen($base)), '/'))];
+        }
     } else {
         // Mappe: je Stück alle Stimmen (Instrumente), damit jeder Mitspieler seine sieht
         foreach (list_items((int)$sh['ref'])['items'] as $it) {
@@ -1223,7 +1239,8 @@ function share_view(string $token): array
         }
     }
     $inst = [];
-    foreach ($items as $it) foreach ($it['voices'] as $v) $inst[$v['instrument'] ?: ''] = 1;
+    // bei Ordnern keine Instrument-Auswahl: es wird alles gezeigt
+    if ($sh['kind'] !== 'folder') foreach ($items as $it) foreach ($it['voices'] as $v) $inst[$v['instrument'] ?: ''] = 1;
     return ['title' => $sh['title'], 'kind' => $sh['kind'], 'expires' => $sh['expires'], 'items' => $items,
         'instruments' => array_values(array_filter(array_keys($inst), fn($x) => $x !== ''))];
 }
