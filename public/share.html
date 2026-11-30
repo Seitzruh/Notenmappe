@@ -92,11 +92,15 @@ let D = null;
 // Instrument wird je Gerät gemerkt (gilt für alle Freigaben)
 let inst = localStorage.getItem('nm.share.inst');
 
-/** passende Stimme für das gewählte Instrument; sonst Noten „für alle“, sonst nichts */
+/** gemerktes Instrument gilt nur, wenn es in dieser Freigabe vorkommt (sonst: alles zeigen) */
+const effInst = () => (inst === null || inst === '*' || !D.instruments.includes(inst)) ? '*' : inst;
+
+/** passende Stimme für das gewählte Instrument; sonst Noten „für alle“; sonst die vorhandene (mit Hinweis) */
 function voiceFor(item) {
-  if (inst === null || inst === '*') return item.voices[0];
-  return item.voices.find((v) => v.instrument === inst)
-    || item.voices.find((v) => v.instrument === '' && v.cat === 'noten') || null;
+  const want = effInst();
+  if (want === '*') return item.voices[0] || null;
+  return item.voices.find((v) => v.instrument === want)
+    || item.voices.find((v) => v.instrument === '' && v.cat === 'noten') || item.voices[0] || null;
 }
 const vLabel = (v) => v.instrument || v.label;
 
@@ -129,7 +133,9 @@ function render() {
       h('div', { class: 'r-main' },
         h('div', { class: 'r-title' }, it.title),
         h('div', { class: 'r-sub' },
-          v ? h('span', { class: 'badge k-' + v.cat }, vLabel(v)) : h('span', { class: 'miss' }, it.textonly ? '📝 ohne Noten' : `keine Stimme für ${inst}`),
+          v ? h('span', { class: 'badge k-' + v.cat }, vLabel(v)) : h('span', { class: 'miss' }, it.textonly ? '📝 ohne Noten' : 'keine Noten'),
+          v && effInst() !== '*' && v.instrument !== effInst() && !(v.instrument === '' && v.cat === 'noten')
+            ? h('span', { class: 'miss', title: 'Für dein Instrument gibt es hier keine eigene Stimme' }, `(keine ${effInst()}-Stimme)`) : null,
           it.dance ? h('span', { class: 'badge' }, it.dance) : null,
           v?.heft ? h('span', {}, `📖 ${v.heft}, S. ${v.from}${v.to > v.from ? '–' + v.to : ''}`) : v?.pages > 1 ? h('span', {}, v.pages + ' S.') : null),
         it.note ? h('div', { class: 'r-snip' }, '✎ ' + it.note) : null,
@@ -164,7 +170,7 @@ try {
   // nur ein Instrument vorhanden → nicht fragen
   if (D.instruments.length < 2 && inst === null) inst = '*';
   // Ordner: immer alles zeigen (gemerktes Instrument gilt hier nicht)
-  if (D.kind === 'folder') inst = '*';
+  if (D.kind === 'folder' || D.kind === 'file') inst = '*';
   $('t').textContent = D.title;
   document.title = D.title;
   $('s').textContent = (D.items.length === 1 ? (D.kind === 'folder' ? '1 Datei' : '1 Stück') : D.items.length + (D.kind === 'folder' ? ' Dateien' : ' Stücke'))

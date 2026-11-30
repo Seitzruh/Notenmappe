@@ -85,7 +85,8 @@ async function boot() {
     onEdit: (it, pages) => it.textonly ? textItemDialog(it) : editInViewer(it, pages),
     onRate: (bar, it, pages) => fillRateBar(bar, it, pages),
     onPage: async (it, pages) => {
-      if (it.kind !== 'pdf' || (it.pages || 1) < 3) return null;
+      // Stück aus einem Heft (it.from): zählt das ganze Heft, nicht die Seiten des Stücks
+      if (it.kind !== 'pdf' || (!it.from && (it.pages || 1) < 3)) return null;
       const tg = isHeft(it) ? await targetsFor(it, pages) : [];
       const names = [...new Set(tg.filter((x) => x.part && !x.whole).map((x) => x.part.title))];
       if (names.length) return names.join(' · ');
@@ -1288,19 +1289,8 @@ async function shareDialog(file, list = null, folder = null) {
     r = await api('share_create', {}, folder ? { kind: 'folder', ref: folder, days: act, note }
       : list ? { kind: 'list', ref: String(list.id), days: act, note } : { kind: 'file', ref: file.key || file.sha1, days: act, note });
   } catch (e) { return toast(e.message); }
-  const url = new URL(r.url, location.href).href;
-  const title = folder ? folder.split('/').pop() : list ? list.name : file.title;
-  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
-    try { await navigator.share({ title, url }); return; } catch (e) { if (e.name === 'AbortError') return; }
-  }
-  await dialog((done) => {
-    const inp = h('input', { type: 'text', value: url, readonly: true, onclick: (e) => e.target.select() });
-    return [h('h3', {}, 'Link zum Teilen'),
-      r.existing ? h('p', { class: 'muted' }, 'Diesen Link gibt es schon – er wurde nicht neu erzeugt.') : null,
-      inp, h('div', { class: 'btns' },
-      h('button', { class: 'btn', onclick: () => done() }, 'Schließen'),
-      h('button', { class: 'btn primary', onclick: async () => { await navigator.clipboard.writeText(url).catch(() => inp.select()); toast('Link kopiert'); done(); } }, 'Kopieren'))];
-  });
+  const title = folder ? folderName : list ? list.name : file.title;
+  await linkDialog({ token: r.token, kind: folder ? 'folder' : list ? 'list' : 'file', title, expires: r.expires, recipients: r.recipients || [] }, r.existing);
 }
 
 async function showShares() {
@@ -1320,8 +1310,14 @@ async function showShares() {
         h('div', { class: 'r-title' }, s.title, s.note ? h('span', { class: 'muted', style: 'font-weight:normal' }, ' – ' + s.note) : null),
         h('div', { class: 'r-sub' }, h('span', { class: 'badge' }, s.kind === 'list' ? 'Mappe' : s.kind === 'folder' ? 'Ordner' : 'Datei'),
           h('span', {}, expired ? 'abgelaufen' : s.expires ? 'gültig bis ' + s.expires.slice(0, 10) : 'unbegrenzt'),
-          h('span', {}, `${s.hits}× geöffnet`))),
+          h('span', {}, `${s.hits}× geöffnet`),
+          s.recipients?.length ? h('span', { title: s.recipients.map((r) => r.n ? `${r.n} <${r.e}>` : r.e).join('\n') },
+            '✉ an ' + s.recipients.map((r) => r.n || r.e).join(', ')) : null)),
       h('button', { class: 'btn sm', onclick: async () => { await navigator.clipboard.writeText(url); toast('Link kopiert'); } }, 'Kopieren'),
+      expired ? null : h('button', { class: 'btn sm', title: 'Per E-Mail senden, Empfänger verwalten', onclick: async () => { await recipientsDialog(s); showShares(); } },
+        s.recipients?.length ? `✉ ${s.recipients.length}` : '✉ E-Mail'),
+      h('button', { class: 'btn sm', title: 'Neuen Link erstellen – der bisherige funktioniert dann nicht mehr (z. B. wenn jemand die Gruppe verlassen hat)',
+        onclick: async () => { await renewShare(s); showShares(); } }, '🔄 Neuer Link'),
       h('button', { class: 'btn sm', title: 'Bemerkung ändern', onclick: () => editShareNote(s) }, '✎ Bemerkung'),
       h('button', { class: 'btn sm danger', onclick: async () => { await api('share_delete', {}, { token: s.token }); showShares(); } }, 'Löschen'));
   }));
@@ -1338,6 +1334,147 @@ async function editShareNote(s) {
   });
   if (note === null || note === undefined) return;
   try { await api('share_note', {}, { token: s.token, note: note.trim() }); showShares(); } catch (e) { toast(e.message); }
+}
+
+// --------------------------------------------------------------- Freigabe per E-Mail, Empfänger merken
+// Die Mail schreibt dein eigenes Mailprogramm (mailto:), die App verschickt nichts selbst.
+// Empfänger je Link werden gemerkt: wer die Gruppe verlässt, wird entfernt, und alle anderen bekommen einen neuen Link.
+const shareUrl = (token) => new URL('share.html?t=' + token, location.href).href;
+const fmtShareDate = (x) => new Date(x.replace(' ', 'T') + 'Z').toLocaleDateString('de-AT');
+
+function shareMailText(s, url) {
+  const what = s.kind === 'list' ? `die Mappe „${s.title}“` : s.kind === 'folder' ? `der Ordner „${s.title}“` : `„${s.title}“`;
+  return [
+    'Servus,', '',
+    `hier ist ${what} aus meiner Notenmappe:`, url, '',
+    s.kind === 'list' ? 'Beim ersten Öffnen wählst du dein Instrument, dann siehst du jedes Stück mit deiner Stimme.' : null,
+    'Du brauchst dafür kein Konto und musst nichts installieren.',
+    s.expires ? `Der Link ist gültig bis ${fmtShareDate(s.expires)}.` : null,
+    '', 'Viele Grüße',
+  ].filter((x) => x !== null).join('\n');
+}
+
+/** Mailprogramm mit fertigem Text öffnen; mehrere Empfänger im BCC (keiner sieht die Adressen der anderen) */
+function openShareMail(recips, s, url) {
+  // Trennzeichen: Outlook unter Windows will „;“, die meisten anderen Mailprogramme (iPhone, Android) „,“
+  const sep = /Windows/i.test(navigator.userAgent) ? ';' : ',';
+  const adr = recips.map((r) => encodeURIComponent(r.e)).join(sep);
+  const q = [recips.length > 1 ? 'bcc=' + adr : '', 'subject=' + encodeURIComponent('Noten: ' + s.title),
+    'body=' + encodeURIComponent(shareMailText(s, url))].filter(Boolean).join('&');
+  location.href = 'mailto:' + (recips.length === 1 ? adr : '') + '?' + q;
+  toast(recips.length ? 'Dein Mailprogramm öffnet sich – dort nur noch auf „Senden“ tippen.'
+    : 'Dein Mailprogramm öffnet sich – dort Empfänger eintragen und senden.', 5000);
+}
+
+/** Empfänger eines Links verwalten und per E-Mail senden. s: { token, kind, title, expires, recipients } */
+async function recipientsDialog(s) {
+  const before = (s.recipients || []).map((r) => ({ ...r }));
+  let rows = before.map((r) => ({ ...r, old: true }));
+  let known = [];
+  try {   // frühere Empfänger aus allen Freigaben als Vorschläge
+    const m = new Map();
+    for (const x of await api('shares')) for (const r of x.recipients || []) m.set(r.e.toLowerCase(), r);
+    known = [...m.values()];
+  } catch { /* nur Vorschläge */ }
+  const res = await dialog((done) => {
+    const box = h('div', { class: 'rcp-rows' });
+    const acts = h('div', { class: 'btns rcp-acts' });
+    const valid = (r) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((r.e || '').trim());
+    const draw = () => {
+      box.replaceChildren(...rows.map((r, i) => h('div', { class: 'rcp-row' },
+        h('input', { type: 'text', value: r.n || '', placeholder: 'Name', oninput: (e) => { r.n = e.target.value; } }),
+        h('input', { type: 'email', value: r.e || '', placeholder: 'E-Mail-Adresse', list: 'dl-rcp',
+          oninput: (e) => {
+            r.e = e.target.value;
+            const k = known.find((x) => x.e.toLowerCase() === r.e.trim().toLowerCase());
+            if (k && !r.n) { r.n = k.n; e.target.previousSibling.value = k.n; }
+            drawActs();
+          } }),
+        h('button', { class: 'icon-btn', title: r.old ? 'Hat den Link nicht mehr nötig (z. B. aus der Gruppe ausgetreten)' : 'Entfernen',
+          onclick: () => { rows.splice(i, 1); draw(); } }, '✕'))));
+      drawActs();
+    };
+    const drawActs = () => {
+      const ok = rows.filter(valid);
+      const fresh = ok.filter((r) => !r.old);
+      const removed = before.filter((b) => !rows.some((r) => r.old && r.e === b.e));
+      acts.replaceChildren(...[
+        h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+        before.length || ok.length ? h('button', { class: 'btn', onclick: () => done({ how: 'save', ok }) }, 'Nur speichern') : null,
+        removed.length ? h('button', { class: 'btn primary', title: 'Der bisherige Link funktioniert dann nicht mehr',
+          onclick: () => done({ how: 'renew', ok }) }, ok.length ? `🔄 Neuer Link an alle (${ok.length})` : '🔄 Neuer Link') : null,
+        !removed.length && fresh.length && fresh.length < ok.length ? h('button', { class: 'btn', onclick: () => done({ how: 'new', ok, to: fresh }) }, `✉ Nur an neue (${fresh.length})`) : null,
+        !removed.length && ok.length ? h('button', { class: 'btn primary', onclick: () => done({ how: 'all', ok, to: ok }) }, `✉ An alle senden (${ok.length})`) : null,
+        !removed.length && !ok.length ? h('button', { class: 'btn primary', title: 'Empfänger wählst du dann im Mailprogramm', onclick: () => done({ how: 'blank', ok }) }, '✉ E-Mail schreiben') : null,
+      ].filter(Boolean));
+      warn.hidden = !removed.length;
+      warn.textContent = `Entfernt: ${removed.map((r) => r.n || r.e).join(', ')}. Damit der Link bei ihnen nicht mehr geht, bekommen alle anderen einen neuen Link – der alte wird gesperrt.`;
+    };
+    const warn = h('p', { class: 'warn', hidden: true });
+    if (!rows.length) rows.push({ n: '', e: '' });
+    draw();
+    return [
+      h('h3', {}, `„${s.title}“ per E-Mail senden`),
+      h('p', { class: 'hint' }, 'Freiwillig: Trägst du hier ein, wer den Link bekommt, merkt sich die App das. Verlässt jemand die Gruppe, entfernst du ihn mit ✕ und schickst allen anderen einen neuen Link. Ohne Eintrag wählst du die Empfänger einfach im Mailprogramm.'),
+      box,
+      h('datalist', { id: 'dl-rcp' }, ...known.map((k) => h('option', { value: k.e }, k.n))),
+      h('button', { class: 'btn sm', onclick: () => { rows.push({ n: '', e: '' }); draw(); box.lastChild?.querySelector('input')?.focus(); } }, '+ weitere Person'),
+      warn,
+      h('p', { class: 'hint' }, 'Die Mail schreibt dein eigenes Mailprogramm. Bei mehreren Empfängern stehen sie im BCC und sehen die Adressen der anderen nicht.'),
+      acts,
+    ].filter(Boolean);
+  });
+  if (!res) return null;
+  const list = res.ok.map(({ n, e }) => ({ n: (n || '').trim(), e: e.trim() }));
+  try {
+    if (res.how === 'renew') {
+      const r = await api('share_renew', {}, { token: s.token });
+      Object.assign(s, { token: r.token, expires: r.expires });
+      toast('Alter Link gesperrt, neuer Link erstellt');
+    }
+    if (res.how === 'blank') { openShareMail([], s, shareUrl(s.token)); return s; }
+    const r = await api('share_recipients', {}, { token: s.token, recipients: list });
+    s.recipients = r.recipients;
+    if (res.how === 'save') { toast('Empfänger gespeichert'); return s; }
+    if (res.how === 'renew' && !r.recipients.length) { await linkDialog(s); return s; }   // niemand eingetragen: Link zum Weitergeben zeigen
+    openShareMail(res.how === 'renew' ? r.recipients : res.to, s, shareUrl(s.token));
+  } catch (e) { toast(e.message); }
+  return s;
+}
+
+/** Link ohne Änderung der Empfänger erneuern (z. B. wenn er weitergegeben wurde) */
+async function renewShare(s) {
+  const n = (s.recipients || []).length;
+  const ok = await dialog((done) => [h('h3', {}, 'Neuen Link erstellen?'),
+    h('p', {}, `Der bisherige Link für „${s.title}“ funktioniert danach nicht mehr.` + (n ? ` Die ${n === 1 ? 'eingetragene Person bekommt' : n + ' eingetragenen Personen bekommen'} den neuen Link per E-Mail.` : '')),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
+      h('button', { class: 'btn primary', onclick: () => done(true) }, n ? '🔄 Erneuern und senden' : '🔄 Erneuern'))].filter(Boolean));
+  if (!ok) return;
+  try {
+    const r = await api('share_renew', {}, { token: s.token });
+    toast('Alter Link gesperrt, neuer Link erstellt');
+    const ns = { ...s, token: r.token, expires: r.expires, recipients: r.recipients };
+    if (r.recipients.length) openShareMail(r.recipients, ns, shareUrl(r.token));
+    else await linkDialog(ns);
+  } catch (e) { toast(e.message); }
+}
+
+/** fertiger Link: kopieren, teilen (WhatsApp …) oder per E-Mail – Empfänger eintragen ist freiwillig */
+async function linkDialog(s, existing = false) {
+  const url = shareUrl(s.token);
+  const n = (s.recipients || []).length;
+  await dialog((done) => {
+    const inp = h('input', { type: 'text', value: url, readonly: true, onclick: (e) => e.target.select() });
+    return [h('h3', {}, 'Link zum Teilen'),
+      existing ? h('p', { class: 'muted' }, 'Diesen Link gibt es schon – er wurde nicht neu erzeugt.') : null,
+      inp,
+      s.expires ? h('p', { class: 'hint' }, `Gültig bis ${fmtShareDate(s.expires)}.`) : h('p', { class: 'hint' }, 'Unbegrenzt gültig.'),
+      h('div', { class: 'pick' },
+        h('button', { class: 'btn primary', onclick: async () => { done(); await recipientsDialog(s); } }, n ? `✉ Per E-Mail senden (${n} eingetragen)` : '✉ Per E-Mail senden'),
+        navigator.share ? h('button', { class: 'btn', onclick: async () => { try { await navigator.share({ title: s.title, url }); done(); } catch { /* abgebrochen */ } } }, '⤴ Teilen (WhatsApp, Signal …)') : null,
+        h('button', { class: 'btn', onclick: async () => { await navigator.clipboard.writeText(url).catch(() => inp.select()); toast('Link kopiert'); done(); } }, '📋 Link kopieren')),
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done() }, 'Schließen'))].filter(Boolean);
+  });
 }
 
 // --------------------------------------------------------------- Hochladen

@@ -583,12 +583,46 @@ switch ($a) {
                 $U->prepare("update shares set expires = case when cast(? as integer)>0 then max(expires, datetime('now', ?)) end where token=?")
                     ->execute([$days, "+$days days", $o['token']]);
             }
-            json_out(['token' => $o['token'], 'url' => 'share.html?t=' . $o['token'], 'existing' => true]);
+            $e = $U->prepare('select expires, recipients from shares where token=?');
+            $e->execute([$o['token']]);
+            $row = $e->fetch();
+            json_out(['token' => $o['token'], 'url' => 'share.html?t=' . $o['token'], 'existing' => true,
+                'expires' => $row['expires'], 'recipients' => json_decode($row['recipients'] ?: '[]', true) ?: []]);
         }
         $token = rtrim(strtr(base64_encode(random_bytes(12)), '+/', '-_'), '=');
         $U->prepare("insert into shares(token, kind, ref, title, expires, user, note) values(?,?,?,?, case when cast(? as integer)>0 then datetime('now', ?) end, ?, ?)")
             ->execute([$token, $kind, $ref, $title, $days, "+$days days", ukey(), $note]);
-        json_out(['token' => $token, 'url' => 'share.html?t=' . $token]);
+        $e = $U->prepare('select expires from shares where token=?');
+        $e->execute([$token]);
+        json_out(['token' => $token, 'url' => 'share.html?t=' . $token, 'expires' => $e->fetchColumn() ?: null, 'recipients' => []]);
+
+    case 'share_recipients':
+        // Empfängerliste speichern (Name + E-Mail), nur eigene Freigaben
+        $rs = [];
+        foreach ((array)$p('recipients', []) as $r) {
+            $mail = mb_substr(trim((string)($r['e'] ?? '')), 0, 200);
+            $name = mb_substr(trim((string)($r['n'] ?? '')), 0, 100);
+            if ($mail === '' || !filter_var($mail, FILTER_VALIDATE_EMAIL)) continue;
+            $rs[strtolower($mail)] = ['n' => $name, 'e' => $mail];
+        }
+        $U->prepare('update shares set recipients=? where token=? and user=?')
+            ->execute([json_encode(array_values($rs), JSON_UNESCAPED_UNICODE), (string)$p('token'), ukey()]);
+        json_out(['ok' => true, 'recipients' => array_values($rs)]);
+
+    case 'share_renew':
+        // Link erneuern: alter Link wird ungültig, neuer Link mit gleichem Inhalt, Ablauf, Bemerkung und Empfängern
+        $q = $U->prepare('select * from shares where token=? and user=?');
+        $q->execute([(string)$p('token'), ukey()]);
+        $o = $q->fetch();
+        if (!$o) json_out(['error' => 'Freigabe nicht gefunden'], 404);
+        $token = rtrim(strtr(base64_encode(random_bytes(12)), '+/', '-_'), '=');
+        $U->beginTransaction();
+        $U->prepare('insert into shares(token, kind, ref, title, expires, user, note, recipients) values(?,?,?,?,?,?,?,?)')
+            ->execute([$token, $o['kind'], $o['ref'], $o['title'], $o['expires'], $o['user'], $o['note'], $o['recipients']]);
+        $U->prepare('delete from shares where token=?')->execute([$o['token']]);
+        $U->commit();
+        json_out(['token' => $token, 'url' => 'share.html?t=' . $token, 'expires' => $o['expires'],
+            'recipients' => json_decode($o['recipients'] ?: '[]', true) ?: []]);
 
     case 'share_note':
         $U->prepare('update shares set note=? where token=? and user=?')
@@ -598,7 +632,7 @@ switch ($a) {
     case 'shares':
         $q = $U->prepare('select * from shares where user=? order by created desc');
         $q->execute([ukey()]);
-        json_out($q->fetchAll());
+        json_out(array_map(fn($r) => ['recipients' => json_decode($r['recipients'] ?? '[]', true) ?: []] + $r, $q->fetchAll()));
 
     case 'share_delete':
         $U->prepare('delete from shares where token=? and user=?')->execute([(string)$p('token'), ukey()]);

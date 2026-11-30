@@ -423,3 +423,9 @@ a.nav-i { text-decoration: none; color: inherit; }
 .off-h { margin: 14px 0 6px; color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
 .off-note { background: var(--accent-soft); border-radius: 10px; padding: 8px 12px; margin-bottom: 8px; font-size: 14px; }
 .dlg p.warn { color: #b3261e; font-weight: 600; }
+
+/* Freigabe per E-Mail: Empfänger */
+.rcp-rows { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.rcp-row { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: 6px; align-items: center; }
+@media (max-width: 520px) { .rcp-row { grid-template-columns: 1fr auto; } .rcp-row input[type=text] { grid-column: 1 / -1; } }
+.rcp-acts { flex-wrap: wrap; }
