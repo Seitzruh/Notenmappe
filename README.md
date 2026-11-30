@@ -7,6 +7,13 @@ den Startbildschirm legen. Auch offline funktioniert sie.
 
 Kostenlos. Sie läuft auf deinem eigenen, günstigen PHP-Webspace, deshalb bleiben deine Noten bei dir.
 
+### Eigener Webspace: Haken und Stärke zugleich
+
+Du brauchst einen eigenen Webspace, das ist der einzige wirkliche Aufwand. Genau darin liegt aber die Stärke:
+Deine Noten landen nicht irgendwo in einer fremden Cloud, sondern auf deinem Webspace, unter deiner Kontrolle.
+Wer zu Hause einen kleinen Homeserver oder ein NAS laufen hat, kann die Notenmappe auch dort betreiben
+(optional, kurze Anleitung in [docs/HOSTING.md](docs/HOSTING.md#optional-eigener-homeserver-linux-z-b-ubuntu)).
+
 **Projekt:** https://github.com/Seitzruh/Notenmappe
 
 **→ Loslegen: [docs/ERSTEINRICHTUNG.md](docs/ERSTEINRICHTUNG.md)**. Welcher Webspace passt, steht in [docs/HOSTING.md](docs/HOSTING.md).
@@ -32,7 +39,8 @@ Kurzfassung:
   „Scan-Look“ macht das Papier weiß. Titel, Tanzart und Instrument werden vorgeschlagen.
   Bitte gruppiert hochladen: Griffschrift und Noten in getrennten Durchgängen.
 - **Lernvideos hochladen und freigeben**: Ein Lehrer lädt z. B. mit dem iPhone aufgenommene Videos hoch
-  (MP4/MOV/WEBM, bis 500 MB je Datei, Kategorie „Lernvideo“). Er gibt seinem Schüler gezielt einzelne
+  (MP4/MOV/WEBM, Kategorie „Lernvideo“). Chrome, Edge und Safari verkleinern sie dabei automatisch auf 720p,
+  auch große Handy-Videos; ohne Verkleinern gilt die Grenze von 500 MB je Datei. Er gibt seinem Schüler gezielt einzelne
   Videos oder eine Mappe per Link frei. Der Schüler sieht nur diese, spult vor und zurück und braucht kein Konto.
   Große Dateien werden automatisch in Stücken übertragen. Darum stört die Upload-Grenze des Webspace
   (oft 10 MB) nicht. Ob eine Datei zu groß ist, prüft die App schon vor dem Hochladen.
@@ -40,7 +48,8 @@ Kurzfassung:
 - **Stimmen & Fassungen**: Ein Stück kann mehrere Dateien haben (Griffschrift, Noten, Gitarre, Text, Video).
 - **Für Mitspieler freigeben**: Ein Link zur Mappe, gültig 1 Tag, 2/7/30 Tage oder unbegrenzt.
   Mitspieler wählen ihr Instrument und sehen jedes Stück mit ihrer Stimme, ohne Konto.
-- **Offline speichern**: Eine Mappe wird aufs Gerät geladen und klappt auch ohne Netz.
+- **Offline speichern**: Ein Stück, eine Mappe, ein Ordner, eine Kategorie oder gleich alles wird aufs Gerät geladen
+  und klappt dann auch ohne Netz (vor großen Mengen kommt eine Warnung mit Größe und freiem Platz).
 - **Benutzer**: Der Besitzer legt Mitspieler mit eigenen Mappen und Rechten an (Hochladen, Mappen der anderen sehen).
 - **Abgleich mit dem PC, in beide Richtungen**: Deine Sammlung auf dem PC (z. B. in OneDrive) wird
   eingelesen und auf den Webspace übertragen, danach immer nur Neues und Geändertes. Umgekehrt landen Noten
@@ -95,7 +104,8 @@ Hochladen hängt die App Mappen, Favoriten und Korrekturen auf die eingelesene D
 - Persönliche Daten und Zugänge stehen in `.gitignore` (`data/`, `*.local.json`, `indexer/config.json`, `public/config.php`).
 
 Enthaltene Bibliotheken: [PDF.js](https://mozilla.github.io/pdf.js/) und [Tesseract.js](https://tesseract.projectnaptha.com/)
-(beide Apache-2.0) in `public/vendor/`.
+(beide Apache-2.0) sowie [Mediabunny](https://mediabunny.dev/) (MPL-2.0, verkleinert Videos beim Hochladen im Browser)
+in `public/vendor/`.
 
 ## Entstehung: 100 % mit Claude Code
 

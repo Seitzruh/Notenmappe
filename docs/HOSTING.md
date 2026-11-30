@@ -46,6 +46,45 @@ Für einen Test mit einigen Stücken geht das, für die ganze Sammlung nicht.
   unterwegs braucht es eine Freigabe nach außen (DSM-Zertifikat/Let's Encrypt).
 - **Laptop/PC**: Die Notenmappe läuft auch lokal (`Notenmappe starten.bat`) – gut für eine Person,
   nicht für Freigaben an Mitspieler unterwegs.
+- **Eigener Linux-Homeserver** (z. B. Ubuntu) – optional, siehe unten.
+
+#### Optional: eigener Homeserver (Linux, z. B. Ubuntu)
+
+**Der Haken ist zugleich die Stärke:** Du brauchst einen eigenen Server. Dafür liegen deine Stücke nicht
+irgendwo in einer fremden Cloud, sondern bei dir zu Hause. Für die meisten ist ein günstiger Webspace
+der einfachere Weg. Wer ohnehin einen Homeserver betreibt, kann die Notenmappe aber gut dort laufen lassen.
+
+1. **PHP und Apache installieren:**
+   ```
+   sudo apt install apache2 libapache2-mod-php php-sqlite3 php-mbstring acl
+   sudo a2enmod headers
+   ```
+2. **Ordner freigeben**, z. B. `~/notenmappe` unter `/noten` (Datei `/etc/apache2/conf-available/notenmappe.conf`,
+   dann `sudo a2enconf notenmappe && sudo systemctl reload apache2`):
+   ```
+   Alias /noten /home/BENUTZER/notenmappe
+   <Directory /home/BENUTZER/notenmappe>
+       AllowOverride All
+       Require all granted
+   </Directory>
+   ```
+   `AllowOverride All` ist wichtig: Die mitgelieferte `.htaccess` sperrt die Datenbanken für Zugriffe von außen.
+3. **Schreibrechte für PHP** (Datenbank, Uploads), auch für später hochgeladene Dateien:
+   ```
+   mkdir -p ~/notenmappe/_data && setfacl -m u:www-data:x ~
+   setfacl -R -m u:www-data:rwX -m d:u:www-data:rwX ~/notenmappe/_data
+   ```
+4. **Hochladen vom PC:** In `deploy/ziel.local.json` die Methode `"ssh"` mit Server, Benutzer, SSH-Schlüssel und
+   `"ordner": "notenmappe"` eintragen. Danach geht alles wie gewohnt mit `Webspace aktualisieren.bat`.
+5. **Zugang von unterwegs mit HTTPS** (Pflicht für Offline-Speichern und den Startbildschirm), je nachdem,
+   was schon läuft: ein Reverse-Proxy (z. B. Nginx Proxy Manager, Caddy) mit Portfreigabe im Router und
+   DynDNS (z. B. MyFRITZ!), oder ein Cloudflare Tunnel ganz ohne offenen Port. Tailscale geht nur für eigene
+   Geräte, dann funktionieren Freigabe-Links für Mitspieler nicht.
+6. **Sicherung selbst einrichten:** Zu Hause sichert kein Anbieter mit. Mindestens `_data/user.db` und
+   `_data/uploads/` täglich auf ein anderes Gerät oder in einen Speicher außer Haus kopieren (z. B. per `cron` und `rclone`).
+
+Zu bedenken: Videos für Mitspieler laufen über den Upload deines Internetanschlusses, und ist der Server aus,
+ist die Notenmappe nicht erreichbar (offline Gespeichertes bleibt auf den Geräten).
 
 ## Woher kommen die Noten?
 
