@@ -10,8 +10,12 @@ Kostenlos. Sie läuft auf deinem eigenen, günstigen PHP-Webspace, deshalb bleib
 ### Deine Noten bleiben sicher bei dir
 
 Deine Stücke landen nicht irgendwo in einer fremden Cloud, sondern auf deinem eigenen Webspace.
-Nur du entscheidest, wer sie sehen darf. Wer zu Hause einen kleinen Homeserver oder ein NAS laufen hat, kann die Notenmappe auch dort betreiben
-(optional, kurze Anleitung in [docs/HOSTING.md](docs/HOSTING.md#optional-eigener-homeserver-linux-z-b-ubuntu)).
+Nur du entscheidest, wer sie sehen darf.
+
+- **Üblicher Weg:** ein günstiger Webspace bei einem Hoster, etwa 1 bis 5 € im Monat.
+- **Alternative dazu:** Wer zu Hause schon einen Homeserver oder ein NAS laufen hat, kann die Notenmappe
+  stattdessen dort betreiben. Dann liegen die Stücke bei dir zu Hause
+  (kurze Anleitung in [docs/HOSTING.md](docs/HOSTING.md#optional-eigener-homeserver-linux-z-b-ubuntu)).
 
 **Projekt:** https://github.com/Seitzruh/Notenmappe
 
