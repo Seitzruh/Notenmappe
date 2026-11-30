@@ -23,6 +23,20 @@ Videos vom Lehrer im Chat. Die Notenmappe sammelt alles an einer Stelle und hat 
 - **Nur das Programm, keine fremden Noten:** Jeder betreibt seine eigene Notenmappe. Niemand speichert
   Noten für andere. Was privat ist, sieht nur der Besitzer.
 
+### So sieht es aus
+
+**Suchen und filtern** – auch einzelne Stücke aus ganzen Heften, mit Seitenangabe:
+
+![Suche mit Filtern, Treffer aus ganzen Heften](docs/bilder/suche.jpg)
+
+**Eine Mappe für die Probe** – sortieren, offline speichern, für Mitspieler freigeben:
+
+![Mappe „Probe Dienstag“](docs/bilder/mappe.jpg)
+
+**So sehen es die Mitspieler** – ohne Konto, jeder wählt sein Instrument und bekommt seine Stimme:
+
+<img src="docs/bilder/freigabe-mitspieler.jpg" alt="Freigegebene Mappe mit Instrumentwahl" width="480">
+
 ### Deine Noten bleiben sicher bei dir
 
 Deine Stücke landen nicht irgendwo in einer fremden Cloud, sondern auf deinem eigenen Webspace.
