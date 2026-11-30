@@ -7,6 +7,22 @@ den Startbildschirm legen. Auch offline funktioniert sie.
 
 Kostenlos. Sie läuft auf deinem eigenen, günstigen PHP-Webspace, deshalb bleiben deine Noten bei dir.
 
+### Wofür?
+
+Fast jeder Musiker hat seine Noten irgendwo verstreut: PDFs am PC, Fotos am Handy, Hefte im Regal,
+Videos vom Lehrer im Chat. Die Notenmappe sammelt alles an einer Stelle und hat es über den Browser
+überall dabei, auf jedem Gerät.
+
+- **Ganze Hefte statt Einzelblätter:** Ein komplettes Notenheft als PDF wird in seine Stücke zerlegt.
+  Jedes Stück ist einzeln auffindbar und öffnet direkt auf seiner Seite im Heft.
+- **Nicht mehr blättern:** z. B. 90 Gitarren-Chords für den Kurs, alle sofort gefunden und immer dabei.
+- **Mappen für jeden Anlass:** Stücke für eine Probe oder einen Abend zusammenstellen und den
+  Mitspielern per Link freigeben, auf Wunsch nur für eine bestimmte Zeit, z. B. nur heute Abend zum Singen.
+- **Lernvideos ganz einfach teilen:** Die Lehrerin lädt ihre Kursvideos hoch, die App verkleinert sie
+  dabei automatisch. Ein Link an die Teilnehmer genügt, und jeder hat die Videos, ohne Konto.
+- **Nur das Programm, keine fremden Noten:** Jeder betreibt seine eigene Notenmappe. Niemand speichert
+  Noten für andere. Was privat ist, sieht nur der Besitzer.
+
 ### Deine Noten bleiben sicher bei dir
 
 Deine Stücke landen nicht irgendwo in einer fremden Cloud, sondern auf deinem eigenen Webspace.
@@ -36,7 +52,7 @@ Kurzfassung:
 - **Ordner** wie am PC. Exakte Kopien in mehreren Ordnern erscheinen in der Suche nur einmal.
   Jeder Hauptordner ist zugleich ein Filter. Neue Hauptordner legt man mit „+“ bei „Ordner“ oder beim Hochladen an.
 - **Mappen**: Stücke zusammenstellen (z. B. für eine Probe) und per Ziehen (⋮⋮) sortieren. Favoriten markierst du mit einem Stern.
-- **Spielen ▶**: Alle Stücke der Ansicht laufen hintereinander, im Querformat zwei Seiten nebeneinander.
+- **Spielen ▶**: Alle Stücke der Ansicht laufen hintereinander, wahlweise 1, 2 oder 3 Seiten nebeneinander.
   Blättern geht mit Tippen, Wischen, den Pfeiltasten oder einem Bluetooth-Fußpedal.
 - **Hochladen im Browser**: Foto mit dem Handy, PDF oder Bild. Mehrere Fotos werden zu einer PDF, und der
   „Scan-Look“ macht das Papier weiß. Titel, Tanzart und Instrument werden vorgeschlagen.
@@ -48,6 +64,10 @@ Kurzfassung:
   Große Dateien werden automatisch in Stücken übertragen. Darum stört die Upload-Grenze des Webspace
   (oft 10 MB) nicht. Ob eine Datei zu groß ist, prüft die App schon vor dem Hochladen.
   Richtwert iPhone: 1080p ≈ 60 MB pro Minute, 720p ≈ 45 MB pro Minute.
+- **Ganze Hefte**: Ein Heft als PDF wird in seine Stücke zerlegt, über PDF-Lesezeichen, die erkannten Titel auf
+  den Seiten oder ein eingefügtes Inhaltsverzeichnis (z. B. aus einem Webshop, Seitenzahlen werden umgerechnet).
+  Jedes Stück lässt sich einzeln suchen, bewerten, in Mappen legen und öffnet direkt auf seiner Seite.
+  Fehlt ein Stück, trägt man es in der Notenansicht ein („ab Seite … beginnt ein anderes Stück“).
 - **Stimmen & Fassungen**: Ein Stück kann mehrere Dateien haben (Griffschrift, Noten, Gitarre, Text, Video).
 - **Für Mitspieler freigeben**: Ein Link zur Mappe, gültig 1 Tag, 2/7/30 Tage oder unbegrenzt.
   Mitspieler wählen ihr Instrument und sehen jedes Stück mit ihrer Stimme, ohne Konto.
