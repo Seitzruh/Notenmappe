@@ -7,11 +7,10 @@ den Startbildschirm legen. Auch offline funktioniert sie.
 
 Kostenlos. Sie läuft auf deinem eigenen, günstigen PHP-Webspace, deshalb bleiben deine Noten bei dir.
 
-### Eigener Webspace: Haken und Stärke zugleich
+### Deine Noten bleiben sicher bei dir
 
-Du brauchst einen eigenen Webspace, das ist der einzige wirkliche Aufwand. Genau darin liegt aber die Stärke:
-Deine Noten landen nicht irgendwo in einer fremden Cloud, sondern auf deinem Webspace, unter deiner Kontrolle.
-Wer zu Hause einen kleinen Homeserver oder ein NAS laufen hat, kann die Notenmappe auch dort betreiben
+Deine Stücke landen nicht irgendwo in einer fremden Cloud, sondern auf deinem eigenen Webspace.
+Nur du entscheidest, wer sie sehen darf. Wer zu Hause einen kleinen Homeserver oder ein NAS laufen hat, kann die Notenmappe auch dort betreiben
 (optional, kurze Anleitung in [docs/HOSTING.md](docs/HOSTING.md#optional-eigener-homeserver-linux-z-b-ubuntu)).
 
 **Projekt:** https://github.com/Seitzruh/Notenmappe

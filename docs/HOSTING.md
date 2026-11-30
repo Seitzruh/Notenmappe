@@ -50,9 +50,8 @@ Für einen Test mit einigen Stücken geht das, für die ganze Sammlung nicht.
 
 #### Optional: eigener Homeserver (Linux, z. B. Ubuntu)
 
-**Der Haken ist zugleich die Stärke:** Du brauchst einen eigenen Server. Dafür liegen deine Stücke nicht
-irgendwo in einer fremden Cloud, sondern bei dir zu Hause. Für die meisten ist ein günstiger Webspace
-der einfachere Weg. Wer ohnehin einen Homeserver betreibt, kann die Notenmappe aber gut dort laufen lassen.
+**Deine Stücke sind sicher und nicht in der Cloud:** Sie liegen bei dir zu Hause, auf deinem eigenen Gerät.
+Für die meisten ist ein günstiger Webspace der einfachere Weg. Wer ohnehin einen Homeserver betreibt, kann die Notenmappe aber gut dort laufen lassen.
 
 1. **PHP und Apache installieren:**
    ```
