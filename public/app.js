@@ -80,7 +80,7 @@ async function boot() {
     history.pushState({ nmTop: 1 }, '', location.href);
   }, true);
   initViewer({
-    onOpen: (it) => api('opened', {}, { uid: it.uid, h: it.key || it.sha1 }).catch(() => {}),
+    onOpen: (it) => { rememberSearch(); api('opened', {}, { uid: it.uid, h: it.key || it.sha1 }).catch(() => {}); },
     onShare: (it) => shareDialog(it),
     onEdit: (it, pages) => it.textonly ? textItemDialog(it) : editInViewer(it, pages),
     onRate: (bar, it, pages) => fillRateBar(bar, it, pages),
@@ -102,6 +102,8 @@ async function boot() {
       return on;
     },
     onAddToList: (it) => addToListDialog([it.uid]),
+    onNote: async (it) => (await api('note_get', { uid: it.uid, h: it.key || it.sha1 })).text || '',
+    onNoteEdit: (it, text) => noteDialog(it, text),
   });
   initUpload({ api, dialog, h, toast, info: () => S.info });
   initInstall({ h, dialog, toast });
@@ -130,6 +132,7 @@ async function boot() {
     refresh();
   }, 250));
   $('scope').onchange = (e) => { S.scope = e.target.value; refresh(); };
+  initSearchHints(q);
   addEventListener('popstate', (e) => {
     if (!$('detail').hidden && !e.state?.nmDetail) hideDetail();
   });
@@ -154,8 +157,8 @@ async function boot() {
   addEventListener('hashchange', async () => { keepAllFilters(); restoreFromHash(); resetFilters(); hideDetail(); renderNav(); await loadInfo(); refresh(); });
 }
 
-// Vorbelegung: in „Alle“ wird zunächst nur Griffschrift durchsucht (Chip abwählen = alles)
-const DEFAULT_SRC = ['gs'];
+// Vorbelegung des Kategorie-Filters in „Alle“: keine – es wird alles durchsucht
+const DEFAULT_SRC = [];
 function resetFilters() {
   clearFilters();
   if (S.view.type !== 'all') return;
@@ -228,7 +231,7 @@ async function loadInfo() {
 // --------------------------------------------------------------- Navigation
 function navItem(icon, label, n, view, extra = {}) {
   const on = S.view.type === view.type && String(S.view.id || '') === String(view.id || '');
-  return h('button', { class: 'nav-i' + (on ? ' on' : '') + (extra.off ? ' off' : ''), onclick: () => setView(view), title: label },
+  return h('button', { class: 'nav-i' + (on ? ' on' : '') + (extra.off ? ' off' : '') + (extra.sub ? ' sub' : ''), onclick: () => setView(view), title: label },
     h('span', { class: 'ic' }, icon), h('span', { class: 'lbl' }, label), n !== null ? h('span', { class: 'n' }, n) : null);
 }
 
@@ -252,6 +255,66 @@ function navSection(key, label, extra, items) {
   ];
 }
 
+// Sammelmappen: Mappen mit gleichem grp stehen zusammen und lassen sich auf- und zuklappen (Zustand im Browser)
+const grpOpen = new Set(JSON.parse(localStorage.getItem('nm.grpOpen') || '[]'));
+const groupsOf = (lists) => [...new Set(lists.map((l) => l.grp || '').filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+const saveGrpOpen = () => localStorage.setItem('nm.grpOpen', JSON.stringify([...grpOpen]));
+
+function listNavItems(lists, off) {
+  const item = (l, sub) => navItem(off.has(String(l.id)) ? '⬇' : '☰', l.name, l.n, { type: 'list', id: String(l.id) }, { sub });
+  const cur = S.view.type === 'list' ? lists.find((l) => String(l.id) === String(S.view.id)) : null;
+  const out = [];
+  for (const g of groupsOf(lists)) {
+    const inG = lists.filter((l) => l.grp === g);
+    const open = grpOpen.has(g) || cur?.grp === g;
+    out.push(h('button', { class: 'nav-i grp', title: open ? 'Zuklappen' : 'Aufklappen', onclick: () => {
+      if (open) grpOpen.delete(g); else grpOpen.add(g);
+      saveGrpOpen();
+      // die gerade offene Mappe hält ihre Sammelmappe offen – beim Zuklappen zur Übersicht wechseln
+      if (open && cur?.grp === g) setView({ type: 'all' }); else renderNav();
+    } }, h('span', { class: 'ic' }, open ? '📂' : '📁'), h('span', { class: 'lbl' }, g), h('span', { class: 'n' }, inG.length)));
+    if (open) {
+      out.push(...inG.map((l) => item(l, true)));
+      out.push(h('button', { class: 'nav-i sub off', onclick: () => renameGroupDialog(g) },
+        h('span', { class: 'ic' }, '✎'), h('span', { class: 'lbl' }, 'Sammelmappe umbenennen')));
+    }
+  }
+  out.push(...lists.filter((l) => !l.grp).map((l) => item(l, false)));
+  return out;
+}
+
+async function renameGroupDialog(g) {
+  const to = await dialog((done) => {
+    const inp = h('input', { type: 'text', value: g, onkeydown: (e) => e.key === 'Enter' && done(inp.value.trim()) });
+    return [h('h3', {}, 'Sammelmappe umbenennen'), inp, h('div', { class: 'btns' },
+      h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'), h('button', { class: 'btn primary', onclick: () => done(inp.value.trim()) }, 'Speichern'))];
+  });
+  if (!to || to === g) return;
+  S.info.lists = (await api('group_rename', {}, { from: g, to })).lists;
+  if (grpOpen.delete(g)) { grpOpen.add(to); saveGrpOpen(); }
+  renderNav();
+}
+
+/** Sammelmappe wählen: vorhandene, neue oder keine. Ergebnis: Name, '' (keine) oder null (abgebrochen) */
+async function pickGroupDialog(L) {
+  const groups = groupsOf(S.info.lists);
+  const g = await dialog((done) => [
+    h('h3', {}, `„${L.name}“ in eine Sammelmappe legen`),
+    h('p', { class: 'hint' }, 'Eine Sammelmappe fasst mehrere Mappen zusammen. Links lässt sie sich auf- und zuklappen.'),
+    h('div', { class: 'pick' },
+      ...groups.map((x) => h('button', { class: 'btn' + (x === L.grp ? ' on' : ''), onclick: () => done(x) }, (x === L.grp ? '✓ ' : '📁 ') + x)),
+      h('button', { class: 'btn primary', onclick: () => done('new') }, '+ Neue Sammelmappe …'),
+      L.grp ? h('button', { class: 'btn', onclick: () => done('') }, '↩ Aus der Sammelmappe nehmen') : null),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen')),
+  ]);
+  if (g !== 'new') return g;
+  return dialog((done) => {
+    const inp = h('input', { type: 'text', placeholder: 'z. B. Auftritte 2026, Hochzeiten, Üben', onkeydown: (e) => e.key === 'Enter' && done(inp.value.trim() || null) });
+    return [h('h3', {}, 'Neue Sammelmappe'), inp, h('div', { class: 'btns' },
+      h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'), h('button', { class: 'btn primary', onclick: () => done(inp.value.trim() || null) }, 'Anlegen'))];
+  });
+}
+
 function renderNav() {
   const I = S.info;
   if (!I) return;
@@ -265,7 +328,7 @@ function renderNav() {
     canOffline() ? navItem('📴', 'Offline gespeichert', packs().length || null, { type: 'offline' }) : null,
     I.uploads ? navItem('⬆', 'Neu hochgeladen', I.uploads, { type: 'uploads' }) : null,
     ...navSection('lists', 'Meine Mappen', h('button', { title: 'Neue Mappe', onclick: (e) => { e.stopPropagation(); newListDialog(); } }, '+'),
-      I.lists.length ? I.lists.map((l) => navItem(off.has(String(l.id)) ? '⬇' : '☰', l.name, l.n, { type: 'list', id: String(l.id) }))
+      I.lists.length ? listNavItems(I.lists, off)
         : [h('div', { class: 'nav-i off' }, h('span', { class: 'ic' }), h('span', { class: 'lbl' }, 'noch keine – mit + anlegen'))]),
     // Kategorie antippen → „Alle“ mit genau dieser Kategorie im Filter oben; leere ausgeblendet
     ...navSection('catinfo', 'Kategorien', null,
@@ -370,6 +433,88 @@ function searchParams() {
   return params;
 }
 
+// ---------------------------------------------------------------- Suchvorschläge
+// Unter dem Suchfeld: zuletzt gesuchte Begriffe (im Browser gemerkt) und passende Titel aus den Treffern
+const RECENT_KEY = 'nm.recentSearch';
+const recentSearches = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch { return []; } };
+const foldText = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss');
+
+/** aktuellen Suchbegriff merken (beim Öffnen eines Treffers, Enter oder Auswahl) */
+function rememberSearch(term = S.q) {
+  term = String(term || '').trim();
+  if (term.length < 2) return;
+  const list = [term, ...recentSearches().filter((x) => foldText(x) !== foldText(term))].slice(0, 12);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+}
+
+function initSearchHints(q) {
+  const box = h('div', { class: 'search-hints', hidden: true, role: 'listbox' });
+  document.body.append(box);
+  let sel = -1, opts = [];
+  const close = () => { box.hidden = true; sel = -1; };
+  const pick = (term) => {
+    q.value = term;
+    S.q = term;
+    rememberSearch(term);
+    close();
+    q.dispatchEvent(new Event('input'));
+    q.blur();
+  };
+  const draw = () => {
+    const v = q.value.trim(), fv = foldText(v);
+    const recent = recentSearches().filter((x) => !fv || (foldText(x).includes(fv) && foldText(x) !== fv)).slice(0, fv ? 4 : 8);
+    // Titel aus den aktuellen Treffern, die den Begriff enthalten (gleichlautende nur einmal)
+    const seen = new Set(recent.map(foldText));
+    const titles = [];
+    if (fv.length >= 2) for (const it of S.items || []) {
+      const ft = foldText(it.title);
+      if (!ft.includes(fv) || ft === fv || seen.has(ft)) continue;
+      seen.add(ft);
+      titles.push(it.title);
+      if (titles.length >= 6) break;
+    }
+    opts = [...recent.map((t) => ({ t, recent: true })), ...titles.map((t) => ({ t }))];
+    if (!opts.length || document.activeElement !== q) return close();
+    sel = Math.min(sel, opts.length - 1);
+    box.replaceChildren(
+      ...(recent.length ? [h('div', { class: 'sh-h' }, 'Zuletzt gesucht',
+        h('button', { class: 'linkish', onpointerdown: (e) => e.preventDefault(), onclick: () => { localStorage.removeItem(RECENT_KEY); draw(); } }, 'alle löschen'))] : []),
+      ...opts.map((o, i) => [
+        !o.recent && (i === 0 || opts[i - 1].recent) ? h('div', { class: 'sh-h' }, 'Passende Titel') : null,
+        h('div', { class: 'sh-i' + (i === sel ? ' on' : ''), role: 'option', onpointerdown: (e) => e.preventDefault(), onclick: () => pick(o.t) },
+          h('span', { class: 'ic' }, o.recent ? '🕘' : '♪'), h('span', { class: 'lbl' }, o.t),
+          o.recent ? h('button', { class: 'sh-x', title: 'Aus der Liste nehmen', onclick: (e) => {
+            e.stopPropagation();
+            localStorage.setItem(RECENT_KEY, JSON.stringify(recentSearches().filter((x) => x !== o.t)));
+            draw();
+          } }, '×') : null),
+      ]).flat().filter(Boolean),
+    );
+    const r = q.closest('.search').getBoundingClientRect();
+    box.style.left = r.left + 'px';
+    box.style.top = r.bottom + 4 + 'px';
+    box.style.width = r.width + 'px';
+    box.hidden = false;
+  };
+  draw.later = debounce(draw, 300);   // Titel kommen erst mit den neuen Treffern
+  q.addEventListener('focus', () => { sel = -1; draw(); });
+  q.addEventListener('blur', () => setTimeout(close, 150));
+  q.addEventListener('input', () => { sel = -1; draw(); draw.later(); });
+  q.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (box.hidden) return draw();
+      e.preventDefault();
+      const n = opts.length;
+      sel = e.key === 'ArrowDown' ? (sel + 1 >= n ? -1 : sel + 1) : (sel <= -1 ? n - 1 : sel - 1);
+      draw();
+    } else if (e.key === 'Enter') {
+      if (sel >= 0 && opts[sel]) { e.preventDefault(); pick(opts[sel].t); }
+      else { rememberSearch(q.value); close(); q.blur(); }
+    } else if (e.key === 'Escape') close();
+  });
+  addEventListener('resize', () => { if (!box.hidden) draw(); });
+}
+
 async function refresh(more = false) {
   const v = S.view;
   if (!more) S.limit = 200;
@@ -391,6 +536,7 @@ async function refresh(more = false) {
   S.offlineResult = !!r.offline;
   S.items = r.items;
   S.total = r.total;
+  if (document.activeElement === $('q')) $('q').dispatchEvent(new Event('focus'));
   S.facetDances = r.dances || null;
   S.listData = null;
   renderHead();
@@ -801,14 +947,32 @@ function dialog(build, cls = '') {
 }
 
 async function newListDialog(uids = null) {
+  const groups = groupsOf(S.info.lists);
+  const cur = S.view.type === 'list' ? S.info.lists.find((l) => String(l.id) === String(S.view.id)) : null;
+  let grp = '';
   const name = await dialog((done) => {
     const inp = h('input', { type: 'text', placeholder: 'z. B. Tanzlmusik 05.12.2026', onkeydown: (e) => e.key === 'Enter' && done(inp.value.trim()) });
-    return [h('h3', {}, 'Neue Mappe'), inp, h('div', { class: 'btns' },
-      h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
-      h('button', { class: 'btn primary', onclick: () => done(inp.value.trim()) }, 'Anlegen'))];
+    // Sammelmappe: vorhandene (vorbelegt mit der gerade offenen) oder gleich eine neue anlegen
+    const neu = h('input', { type: 'text', hidden: true, placeholder: 'Name der Sammelmappe, z. B. Auftritte 2026',
+      style: 'margin-top:6px', oninput: () => { grp = neu.value.trim(); }, onkeydown: (e) => e.key === 'Enter' && done(inp.value.trim()) });
+    const sel = h('select', { onchange: () => {
+      neu.hidden = sel.value !== '\u0000neu';
+      if (neu.hidden) grp = sel.value; else { grp = neu.value.trim(); neu.focus(); }
+    } },
+      h('option', { value: '' }, '– keine –'),
+      ...groups.map((g) => h('option', { value: g, selected: g === cur?.grp }, '📁 ' + g)),
+      h('option', { value: '\u0000neu' }, '+ Neue Sammelmappe …'));
+    grp = sel.value;
+    return [h('h3', {}, 'Neue Mappe'), inp,
+      h('label', { class: 'hint', style: 'display:block;margin-top:10px' }, 'In Sammelmappe legen: ', sel), neu,
+      h('p', { class: 'hint', style: 'margin-top:4px' }, 'Eine Sammelmappe fasst mehrere Mappen zusammen und lässt sich links zuklappen.'),
+      h('div', { class: 'btns' },
+        h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: () => done(inp.value.trim()) }, 'Anlegen'))];
   });
   if (!name) return null;
-  const r = await api('list_create', {}, { name, uids: Array.isArray(uids) ? uids : [] });
+  if (grp) { grpOpen.add(grp); saveGrpOpen(); }
+  const r = await api('list_create', {}, { name, grp, uids: Array.isArray(uids) ? uids : [] });
   S.info.lists = r.lists;
   renderNav();
   toast(`Mappe „${name}“ angelegt`);
@@ -816,19 +980,46 @@ async function newListDialog(uids = null) {
 }
 
 async function addToListDialog(uids) {
-  const id = await dialog((done) => [
-    h('h3', {}, uids.length === 1 ? 'In eine Mappe legen' : `${uids.length} Einträge in eine Mappe legen`),
-    h('div', { class: 'pick' },
-      ...S.info.lists.map((l) => h('button', { class: 'btn', onclick: () => done(l.id) }, '☰ ' + l.name, h('small', { style: 'margin-left:auto;opacity:.6' }, l.n))),
-      h('button', { class: 'btn primary', onclick: () => done('new') }, '+ Neue Mappe …')),
-    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen')),
-  ]);
+  // liegen die Einträge schon in einer Mappe? (✓ bei allen, sonst Anzahl)
+  const has = uids.length <= 200 ? (await api('list_has', {}, { uids }).catch(() => null))?.has || {} : {};
+  const lists = S.info.lists;
+  // zuletzt benutzte Mappe: ihre Sammelmappe aufgeklappt, Knopf markiert und sichtbar
+  const lastId = localStorage.getItem('nm.lastList');
+  const last = lists.find((l) => String(l.id) === lastId);
+  let lastBtn = null;
+  const id = await dialog((done) => {
+    const btn = (l) => {
+      const n = has[l.id] || 0, all = n >= uids.length;
+      const b = h('button', { class: 'btn' + (n && all ? ' on' : '') + (l === last ? ' last' : ''), onclick: () => done(l.id) }, '☰ ' + l.name,
+        n ? h('small', { class: 'in-list' }, all ? '✓ schon drin' : `${n} schon drin`) : l === last ? h('small', { class: 'in-list' }, 'zuletzt') : null,
+        h('small', { style: 'margin-left:auto;opacity:.6' }, l.n));
+      if (l === last) lastBtn = b;
+      return b;
+    };
+    setTimeout(() => { lastBtn?.scrollIntoView({ block: 'center' }); lastBtn?.focus(); }, 40);
+    return [
+      h('h3', {}, uids.length === 1 ? 'In eine Mappe legen' : `${uids.length} Einträge in eine Mappe legen`),
+      h('div', { class: 'pick' },
+        ...lists.filter((l) => !l.grp).map(btn),
+        // Sammelmappen zugeklappt – außer ein Eintrag liegt schon darin oder die zuletzt benutzte Mappe
+        ...groupsOf(lists).map((g) => {
+          const inG = lists.filter((l) => l.grp === g);
+          return h('details', { class: 'pick-grp', open: inG.some((l) => has[l.id] || l === last) },
+            h('summary', {}, '📁 ' + g, h('small', { style: 'margin-left:auto;opacity:.6' }, inG.length)),
+            h('div', { class: 'pick' }, ...inG.map(btn)));
+        }),
+        h('button', { class: 'btn primary', onclick: () => done('new') }, '+ Neue Mappe …')),
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen')),
+    ];
+  });
   if (!id) return;
   if (id === 'new') {
     const nid = await newListDialog(uids);
+    if (nid) localStorage.setItem('nm.lastList', String(nid));
     if (nid) { S.picking = false; S.picked.clear(); renderHead(); renderRows(); }
     return !!nid;
   }
+  localStorage.setItem('nm.lastList', String(id));
   const r = await api('list_add', {}, { id, uids });
   S.info.lists = r.lists;
   renderNav();
@@ -837,6 +1028,38 @@ async function addToListDialog(uids) {
   if (S.view.type !== 'list') { renderHead(); renderRows(); }
   toast(r.added ? `${r.added} hinzugefügt` : 'War schon in der Mappe');
   return true;
+}
+
+/** Notizzettel schreiben (z. B. Schlagmuster, Kapo). Ergebnis: neuer Text ('' = gelöscht) oder null (abgebrochen) */
+async function noteDialog(it, text = '') {
+  const r = await dialog((done) => {
+    const ta = h('textarea', { rows: 5, class: 'note-ta', placeholder: 'z. B.\nKapo 2\n↓  ↓↑  ↑↓↑\nIntro 2× G – C' }, text);
+    // Zeichen an der Schreibstelle einfügen (Schlagmuster)
+    const ins = (c) => {
+      const a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? a;
+      ta.value = ta.value.slice(0, a) + c + ta.value.slice(b);
+      ta.selectionStart = ta.selectionEnd = a + c.length;
+      ta.focus();
+    };
+    return [
+      h('h3', {}, '📝 Notiz zum Stück'),
+      h('div', { class: 'hint', style: 'margin-bottom:6px' }, it.title),
+      ta,
+      h('div', { class: 'note-keys' }, ...[['↓', 'Abschlag'], ['↑', 'Aufschlag'], ['x', 'gedämpft'], ['·', 'Pause'], ['|', 'Taktstrich']]
+        .map(([c, t]) => h('button', { class: 'btn sm', title: t, onclick: () => ins(c) }, c)),
+        h('button', { class: 'btn sm', title: 'Leerzeichen', onclick: () => ins(' ') }, '␣')),
+      h('p', { class: 'hint' }, 'Nur für dich sichtbar. Der Zettel liegt in der Anzeige über den Noten – die Datei bleibt unverändert.'),
+      h('div', { class: 'btns' },
+        text ? h('button', { class: 'btn danger', style: 'margin-right:auto', onclick: () => done('') }, '🗑 Löschen') : null,
+        h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: () => done(ta.value.trim()) }, 'Speichern')),
+    ];
+  });
+  if (r === null) return null;
+  if (r === (text || '')) return r;
+  await api('note_set', {}, { uid: it.uid, h: it.key || it.sha1, text: r });
+  toast(r ? '📝 Notiz gespeichert' : 'Notiz gelöscht');
+  return r;
 }
 
 // Details nach „Zur Mappe“ schließen
@@ -871,6 +1094,7 @@ async function listMenu(L) {
     h('h3', {}, L.name),
     h('div', { class: 'pick' },
       h('button', { class: 'btn', onclick: () => done('rename') }, '✎ Umbenennen'),
+      h('button', { class: 'btn', onclick: () => done('group') }, L.grp ? `📁 Sammelmappe „${L.grp}“ ändern` : '📁 In Sammelmappe legen'),
       h('button', { class: 'btn', onclick: () => done('sort') }, 'A–Z alphabetisch sortieren'),
       offlineLists().has(String(L.id)) ? h('button', { class: 'btn', onclick: () => done('unoffline') }, '⬇ Offline-Kopie entfernen') : null,
       h('button', { class: 'btn danger', onclick: () => done('delete') }, '🗑 Mappe löschen')),
@@ -883,6 +1107,13 @@ async function listMenu(L) {
         h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'), h('button', { class: 'btn primary', onclick: () => done(inp.value.trim()) }, 'Speichern'))];
     });
     if (name) { S.info.lists = (await api('list_rename', {}, { id: L.id, name })).lists; renderNav(); showList(); }
+  } else if (act === 'group') {
+    const g = await pickGroupDialog(L);
+    if (g === null || g === (L.grp || '')) return;
+    S.info.lists = (await api('list_group', {}, { id: L.id, grp: g })).lists;
+    renderNav();
+    showList();
+    toast(g ? `In Sammelmappe „${g}“ gelegt` : 'Aus der Sammelmappe genommen');
   } else if (act === 'sort') {
     const items = [...S.listData.items].sort((a, b) => a.title.localeCompare(b.title, 'de'));
     await api('list_reorder', {}, { id: L.id, items: items.map((i) => i.item) });
@@ -1002,6 +1233,7 @@ function hideDetail() {
 function closeDetailIfGone() { if (!$('detail').hidden && !S.sel) hideDetail(); }
 
 async function openDetail(it) {
+  rememberSearch();
   S.sel = it.uid;
   S.detailItem = it;
   document.querySelectorAll('.row').forEach((r) => r.classList.toggle('sel', r.dataset.uid === it.uid));
@@ -1057,6 +1289,11 @@ async function openDetail(it) {
       f.can_delete ? h('button', { class: 'btn danger', title: 'Hochgeladene Datei vom Server löschen', onclick: () => deleteUpload(f) }, '🗑 Datei löschen') : null,
       S.info.owner && !f.upload ? h('button', { class: 'btn', title: f.hidden ? 'Wieder in der App zeigen' : 'Nur in der App ausblenden – das Original am PC bleibt',
         onclick: () => hideItems([f.uid], !f.hidden) }, f.hidden ? '👁 Wieder zeigen' : '🙈 Ausblenden') : null),
+    // gleich unter den Knöpfen: in welchen eigenen Mappen das Stück schon liegt
+    h('div', { class: 'card' }, h('h3', {}, 'In meinen Mappen'),
+      f.lists?.length ? h('ul', { class: 'linklist' }, ...f.lists.map((l) => h('li', {},
+        h('button', { class: 'linkish', onclick: () => setView({ type: 'list', id: String(l.id) }) }, '☰ ' + (l.grp ? l.grp + ' › ' : '') + l.name))))
+        : h('div', { class: 'hint' }, 'Noch in keiner Mappe.')),
     h('div', { class: 'card' }, h('h3', {}, 'Angaben', h('small', { class: 'hint', style: 'font-weight:400;margin-left:8px' }, 'direkt änderbar')), h('dl', { class: 'kv kv-edit' },
       ...inlineFields(f, it),
       ...kv('Datei', f.name), ...kv('Größe', f.size ? fmtSize(f.size) + (f.pages ? ` · ${f.pages} Seite${f.pages > 1 ? 'n' : ''}` : '') : ''),
@@ -1079,8 +1316,13 @@ async function openDetail(it) {
         ' ', h('button', { class: 'linkish', onclick: () => tocEditor(f.heft_item) }, 'Inhalt bearbeiten'))) : null,
     f.toc ? tocCard(f) : null,
     voicesCard(f),
-    f.lists?.length ? h('div', { class: 'card' }, h('h3', {}, 'In meinen Mappen'),
-      h('ul', { class: 'linklist' }, ...f.lists.map((l) => h('li', {}, h('button', { class: 'linkish', onclick: () => setView({ type: 'list', id: String(l.id) }) }, '☰ ' + l.name))))) : null,
+    // Notizzettel (z. B. Schlagmuster) – erscheint auch in der Anzeige über den Noten
+    f.kind !== 'text' ? h('div', { class: 'card' }, h('h3', {}, '📝 Meine Notiz'),
+      f.mynote ? h('pre', { class: 'note-pre' }, f.mynote) : h('div', { class: 'hint' }, 'Noch keine Notiz – z. B. Schlagmuster, Kapo, Tonart.'),
+      h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: async () => {
+        const t = await noteDialog(f, f.mynote || '');
+        if (t !== null) openDetail(it);
+      } }, f.mynote ? '✎ Notiz ändern' : '+ Notiz schreiben')) : null,
     f.text ? h('details', { class: 'card' }, h('summary', {}, f.text_source === 'ocr' ? 'Erkannter Text (OCR, ungenau)' : 'Text aus der Datei'),
       h('pre', { class: 'ocr' }, f.text)) : null,
   ].filter(Boolean));
@@ -1483,6 +1725,8 @@ const CAT_INST_IMPLIED = { gs: ['Steirische'], gitarre: ['Gitarre'], texte: ['Ge
 
 async function startUpload(files = [], opts = {}) {
   if (!S.info?.can_upload) return toast('Du hast keine Berechtigung zum Hochladen – bitte den Verwalter fragen.');
+  // in einer eigenen Mappe: dorthin vorbelegen
+  if (opts.listId === undefined && S.view.type === 'list' && S.info.lists.some((l) => String(l.id) === String(S.view.id))) opts = { ...opts, listId: S.view.id };
   const r = await uploadDialog(files, opts);
   if (!r) return;
   S.folders = null;

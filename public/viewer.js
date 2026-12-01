@@ -25,8 +25,17 @@ const pref = {
 
 const S = { lo: 1, hi: 1, docUrl: null, rseq: 0, queue: [], idx: 0, doc: null, page: 1, pages: 0, kind: null, token: 0, onOpen: null, onShare: null };
 
-export function initViewer({ onOpen, onShare, onStar, onAddToList, onEdit, onRate, onPage }) {
+export function initViewer({ onOpen, onShare, onStar, onAddToList, onEdit, onRate, onPage, onNote, onNoteEdit }) {
   S.onPage = onPage;
+  S.onNote = onNote;
+  S.onNoteEdit = onNoteEdit;
+  // Notizzettel: Knopf oben schreibt/ändert, der Zettel selbst lässt sich verschieben und zusammenklappen
+  // (die Freigabe-Seite hat keinen Notizzettel)
+  if (noteEl && $('vwNoteBtn')) {
+    $('vwNoteBtn').hidden = !onNoteEdit;
+    $('vwNoteBtn').onclick = () => editNote();
+    noteDrag();
+  } else S.onNote = S.onNoteEdit = null;
   S.onOpen = onOpen;
   S.onShare = onShare;
   // Favorit / Liste direkt aus der Anzeige
@@ -116,7 +125,7 @@ export function initViewer({ onOpen, onShare, onStar, onAddToList, onEdit, onRat
   window.addEventListener('resize', () => {
     if (el.hidden || typing()) return;   // Tastatur geht auf: nicht neu zeichnen, sonst schließt sie sofort wieder
     clearTimeout(rt);
-    rt = setTimeout(render, 150);
+    rt = setTimeout(() => { render(); if (S.note) drawNote(); }, 150);
   });
 }
 
@@ -151,6 +160,86 @@ function hide() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
 
+// ---------------------------------------------------------------- Notizzettel
+const noteEl = $('vwNote');
+const notePref = {
+  get min() { return localStorage.getItem('vw.noteMin') === '1'; },
+  set min(v) { localStorage.setItem('vw.noteMin', v ? '1' : '0'); },
+  get pos() { try { return JSON.parse(localStorage.getItem('vw.notePos')) || null; } catch { return null; } },
+  set pos(v) { localStorage.setItem('vw.notePos', JSON.stringify(v)); },
+};
+
+async function showNote(item, token) {
+  S.note = '';
+  if (!noteEl) return;
+  noteEl.hidden = true;
+  $('vwNoteBtn').hidden = !S.onNoteEdit || item.kind === 'text';
+  $('vwNoteBtn').classList.remove('on');
+  if (!S.onNote || item.kind === 'text') return;
+  const text = await S.onNote(item).catch(() => '');
+  if (token !== S.token) return;
+  S.note = text || '';
+  drawNote();
+}
+
+function drawNote() {
+  $('vwNoteBtn').classList.toggle('on', !!S.note);
+  noteEl.hidden = !S.note;
+  if (!S.note) return;
+  const min = notePref.min;
+  noteEl.classList.toggle('min', min);
+  noteEl.title = min ? 'Notiz zeigen' : 'Antippen: klein machen · Ziehen: verschieben · Doppelt: ändern';
+  noteEl.textContent = min ? '📝' : S.note;
+  const p = notePref.pos;
+  // Lage als Anteil des Fensters merken (rechts oben als Vorgabe), immer ganz sichtbar halten
+  const r = el.getBoundingClientRect();
+  const w = noteEl.offsetWidth, hh = noteEl.offsetHeight;
+  const x = p ? p.x * r.width : r.width - w - 12;
+  const y = p ? p.y * r.height : 64;
+  noteEl.style.left = Math.max(4, Math.min(x, r.width - w - 4)) + 'px';
+  noteEl.style.top = Math.max(4, Math.min(y, r.height - hh - 4)) + 'px';
+}
+
+async function editNote() {
+  const item = S.queue[S.idx];
+  if (!item || !S.onNoteEdit) return;
+  const text = await S.onNoteEdit(item, S.note);
+  if (text === null || text === undefined || S.queue[S.idx] !== item) return;
+  S.note = text;
+  if (text) notePref.min = false;
+  drawNote();
+}
+
+function noteDrag() {
+  let sx = 0, sy = 0, ox = 0, oy = 0, moved = false, down = false;
+  noteEl.addEventListener('pointerdown', (e) => {
+    down = true; moved = false;
+    sx = e.clientX; sy = e.clientY; ox = noteEl.offsetLeft; oy = noteEl.offsetTop;
+    noteEl.setPointerCapture(e.pointerId);
+    e.stopPropagation();
+  });
+  noteEl.addEventListener('pointermove', (e) => {
+    if (!down) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (!moved && Math.abs(dx) + Math.abs(dy) < 8) return;
+    moved = true;
+    noteEl.style.left = ox + dx + 'px';
+    noteEl.style.top = oy + dy + 'px';
+  });
+  noteEl.addEventListener('pointerup', (e) => {
+    if (!down) return;
+    down = false;
+    e.stopPropagation();
+    const r = el.getBoundingClientRect();
+    if (moved) notePref.pos = { x: noteEl.offsetLeft / r.width, y: noteEl.offsetTop / r.height };
+    else notePref.min = !notePref.min;
+    drawNote();
+  });
+  noteEl.addEventListener('pointercancel', () => { down = false; });
+  // Doppeltippen: Notiz ändern
+  noteEl.addEventListener('dblclick', (e) => { e.stopPropagation(); notePref.min = false; editNote(); });
+}
+
 function dropDoc() {
   try { S.task && S.task.destroy(); } catch {}
   S.task = null;
@@ -182,6 +271,7 @@ async function load(atEnd) {
   $('vwPrevItem').style.visibility = $('vwNextItem').style.visibility = S.queue.length > 1 ? '' : 'hidden';
   stage.replaceChildren(msg('Lädt …'));
   if (item.kind !== 'text') S.onOpen && S.onOpen(item);
+  showNote(item, token);
   try {
     if (item.kind === 'pdf') {
       if (!sameDoc) {

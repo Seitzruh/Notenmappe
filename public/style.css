@@ -429,3 +429,36 @@ a.nav-i { text-decoration: none; color: inherit; }
 .rcp-row { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: 6px; align-items: center; }
 @media (max-width: 520px) { .rcp-row { grid-template-columns: 1fr auto; } .rcp-row input[type=text] { grid-column: 1 / -1; } }
 .rcp-acts { flex-wrap: wrap; }
+/* Sammelmappen: eingerückte Mappen, aufklappbare Gruppe im Dialog „In eine Mappe legen“ */
+.nav-i.sub { padding-left: 34px; }
+.nav-i.sub.off { font-size: 13px; }
+.nav-i.grp .lbl { font-weight: 600; }
+.dlg .pick-grp summary { display: flex; align-items: center; gap: 6px; padding: 8px 10px; cursor: pointer; border-radius: 8px; }
+.dlg .pick-grp summary:hover { background: var(--hover); }
+.dlg .pick-grp .pick { margin: 2px 0 4px 18px; max-height: none; overflow: visible; }
+.dlg .pick .in-list { margin-left: 8px; color: var(--accent); font-size: 12px; }
+.dlg .pick .btn.on { border-color: var(--accent); }
+.dlg .pick .btn.last { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+
+/* Notizzettel über den Noten (z. B. Schlagmuster) – verschiebbar, zusammenklappbar */
+.vw-note { position: absolute; z-index: 4; max-width: min(46vw, 360px); max-height: 45vh; overflow: auto; padding: 8px 12px;
+  background: #fff6a8; color: #222; border-radius: 6px; box-shadow: 0 3px 12px rgba(0,0,0,.45); white-space: pre-wrap;
+  font: 17px/1.35 ui-monospace, Consolas, "Courier New", monospace; cursor: grab; touch-action: none; user-select: none; }
+.vw-note.min { padding: 6px 9px; font-size: 20px; opacity: .85; overflow: hidden; }
+#vwNoteBtn.on { color: #ffd84a; }
+.dlg textarea.note-ta { font: 17px/1.4 ui-monospace, Consolas, "Courier New", monospace; }
+.note-keys { display: flex; gap: 6px; flex-wrap: wrap; margin: -4px 0 8px; }
+.note-keys .btn { min-width: 42px; font-size: 18px; justify-content: center; }
+.note-pre { margin: 0; white-space: pre-wrap; font: 15px/1.4 ui-monospace, Consolas, "Courier New", monospace; background: #fff6a8; color: #222; padding: 8px 10px; border-radius: 6px; }
+
+/* Suchvorschläge unter dem Suchfeld */
+.search-hints { position: fixed; z-index: 40; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: var(--shadow); padding: 4px; max-height: 60dvh; overflow: auto; }
+.search-hints .sh-h { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted);
+  text-transform: uppercase; padding: 6px 10px 2px; }
+.search-hints .sh-h .linkish { text-transform: none; font-size: 12px; }
+.search-hints .sh-i { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; cursor: pointer; }
+.search-hints .sh-i:hover, .search-hints .sh-i.on { background: var(--hover); }
+.search-hints .sh-i .ic { width: 20px; text-align: center; opacity: .7; flex: none; }
+.search-hints .sh-i .lbl { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-hints .sh-x { border: 0; background: none; color: var(--muted); font-size: 18px; padding: 0 6px; cursor: pointer; }

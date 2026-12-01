@@ -268,10 +268,13 @@ export async function uploadDialog(files = [], opts = {}) {
   const last = JSON.parse(localStorage.getItem('nm.up.last') || '{}');
   const state = {
     entries: [],          // { files:[File], kind, title, cat, instrument, dance, tags, pieceUid, cands, status, analysis }
-    listId: opts.listId ?? last.listId ?? '',
+    // Mappe nur vorbelegen, wenn gerade eine offen ist – nicht die vom letzten Hochladen (sonst landet alles dort)
+    listId: opts.listId ?? '',
     // gilt für alle Dateien: Kategorie, Ordner darunter, Tanzart, Suchbegriffe
     cat: (opts.folder || '').split('/')[0] || opts.cat || last.cat || 'gs',
-    folder: opts.folder ? opts.folder.split('/').slice(1).join('/') : (opts.listId ? '' : (last.folder ?? '')),
+    // Ordner vom letzten Mal nur, wenn es dieselbe Kategorie ist
+    folder: opts.folder ? opts.folder.split('/').slice(1).join('/')
+      : (opts.listId || (opts.cat && opts.cat !== last.cat) ? '' : (last.folder ?? '')),
     dance: '',
     tags: '',
     author: '', source: last.source ?? '', rights: last.rights ?? '',   // Komponist, Quelle, Rechte Dritter
@@ -289,7 +292,11 @@ export async function uploadDialog(files = [], opts = {}) {
     const takePhoto = h('input', { type: 'file', accept: 'image/*', capture: 'environment', multiple: true, hidden: true, onchange: (e) => addFiles([...e.target.files]) });
     const listSel = h('select', {},
       h('option', { value: '' }, '– keine Mappe –'),
-      ...info.lists.map((l) => h('option', { value: l.id, selected: String(l.id) === String(state.listId) }, '☰ ' + l.name)),
+      ...info.lists.filter((l) => !l.grp).map((l) => h('option', { value: l.id, selected: String(l.id) === String(state.listId) }, '☰ ' + l.name)),
+      // Mappen in Sammelmappen gruppiert
+      ...[...new Set(info.lists.map((l) => l.grp).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de')).map((g) =>
+        h('optgroup', { label: '📁 ' + g }, ...info.lists.filter((l) => l.grp === g)
+          .map((l) => h('option', { value: l.id, selected: String(l.id) === String(state.listId) }, '☰ ' + l.name)))),
       h('option', { value: 'new' }, '+ neue Mappe …'));
     listSel.onchange = async () => {
       if (listSel.value === 'new') {

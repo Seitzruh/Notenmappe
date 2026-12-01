@@ -115,6 +115,9 @@ function udb(): PDO
         // Angaben zum Stück: Komponist/Autor, Quelle (Bearbeiter, Sammlung), Rechte ('frei' | 'geschuetzt' | '' = ungeklärt)
         $db->exec("create table if not exists pinfo(uid text primary key, sha1 text, author text default '', source text default '',
             rights text default '', updated text default current_timestamp)");
+        // Notizzettel je Benutzer und Stück (z. B. Schlagmuster) – liegt in der Anzeige über den Noten, Datei bleibt unverändert
+        $db->exec("create table if not exists notes(user text default '', uid text, sha1 text, text text default '',
+            updated text default current_timestamp, primary key(user, sha1))");
         // eigene Merklisten je Benutzer: user = '' gehört dem Besitzer (erster Benutzer bzw. lokal)
         foreach (['lists', 'shares'] as $t) {
             $c = array_column($db->query("pragma table_info($t)")->fetchAll(), 'name');
@@ -123,6 +126,8 @@ function udb(): PDO
             if ($t === 'shares' && !in_array('note', $c, true)) $db->exec("alter table shares add column note text default ''");
             // Empfänger eines Freigabe-Links (JSON [{n: Name, e: E-Mail}]) – nur für den Besitzer sichtbar
             if ($t === 'shares' && !in_array('recipients', $c, true)) $db->exec("alter table shares add column recipients text default '[]'");
+            // Sammelmappe: Mappen mit gleichem grp stehen links zusammen und lassen sich zuklappen ('' = keine)
+            if ($t === 'lists' && !in_array('grp', $c, true)) $db->exec("alter table lists add column grp text default ''");
         }
         foreach (['stars' => 'added text default current_timestamp', 'recent' => 'opened text'] as $t => $extra) {
             $c = array_column($db->query("pragma table_info($t)")->fetchAll(), 'name');
@@ -694,7 +699,7 @@ function relink_moved(bool $dry = false): array
     $report = ['dry' => $dry, 'n' => 0, 'tables' => [], 'moved' => [], 'private' => [], 'private_lost' => []];
     $tables = [['overrides', 'uid', 'sha1'], ['pinfo', 'uid', 'sha1'], ['list_items', 'uid', 'sha1'],
         ['stars', 'uid', 'sha1'], ['recent', 'uid', 'sha1'], ['ratings', 'uid', 'key'], ['hidden', 'uid', 'key'],
-        ['merged', 'keeper_uid', 'sha1']];
+        ['merged', 'keeper_uid', 'sha1'], ['notes', 'uid', 'sha1']];
     if (!$dry) $U->beginTransaction();
     try {
         foreach ($tables as [$t, $uc, $kc]) {

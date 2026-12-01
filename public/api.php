@@ -200,7 +200,7 @@ switch ($a) {
         // Stimmen/Fassungen desselben Stücks (auch per Hand zugeordnete und hochgeladene)
         $vs = array_values(array_filter(piece_voices(piece_of($f)), fn($v) => $v['key'] !== $key
             && !($v['sha1'] === $f['sha1'] && empty($v['parent']) && empty($f['parent']))));
-        $inlists = $U->prepare('select distinct l.id, l.name from list_items i join lists l on l.id=i.list_id where (i.sha1=? or i.uid=?) and l.user=?');
+        $inlists = $U->prepare('select distinct l.id, l.name, l.grp from list_items i join lists l on l.id=i.list_id where (i.sha1=? or i.uid=?) and l.user=?');
         $inlists->execute([$key, $f['uid'], ukey()]);
         $star = $U->prepare('select 1 from stars where (sha1=? or uid=?) and user=' . $U->quote(ukey()));
         $star->execute([$key, $f['uid']]);
@@ -230,6 +230,7 @@ switch ($a) {
             'versions' => $vs,
             'lists' => $inlists->fetchAll(),
             'star' => (bool)$star->fetchColumn(),
+            'mynote' => my_note($f),
         ]));
 
     case 'opened':
@@ -248,6 +249,22 @@ switch ($a) {
         json_out(['ok' => true, 'rating' => $r]);
 
     // ----------------------------------------------------------- Favoriten
+    // Notizzettel zum Stück (nur für den angemeldeten Benutzer)
+    case 'note_get':
+        $f = get_file_by($p('uid'), $p('h'));
+        if (!$f || private_for_me($f)) json_out(['text' => '']);
+        json_out(['text' => my_note($f)]);
+
+    case 'note_set':
+        $f = get_file_by($p('uid'), $p('h'));
+        if (!$f || private_for_me($f)) json_out(['error' => 'nicht gefunden'], 404);
+        $key = $f['key'] ?? $f['sha1'];
+        $text = mb_substr(trim((string)$p('text', '')), 0, 2000);
+        if ($text === '') $U->prepare('delete from notes where user=? and (sha1=? or uid=?)')->execute([ukey(), $key, $f['uid']]);
+        else $U->prepare("insert or replace into notes(user, uid, sha1, text, updated) values(?,?,?,?,datetime('now'))")
+            ->execute([ukey(), $f['uid'], $key, $text]);
+        json_out(['text' => $text]);
+
     case 'star':
         $f = get_file_by($p('uid'), $p('h'));
         if (!$f) json_out(['error' => 'nicht gefunden'], 404);
@@ -435,7 +452,7 @@ switch ($a) {
         $name = trim((string)$p('name', ''));
         if ($name === '') json_out(['error' => 'Name fehlt'], 400);
         $pos = (int)$U->query('select coalesce(max(pos),0)+1 from lists where user=' . $U->quote(ukey()))->fetchColumn();
-        $U->prepare('insert into lists(name, pos, user) values(?,?,?)')->execute([$name, $pos, ukey()]);
+        $U->prepare('insert into lists(name, pos, user, grp) values(?,?,?,?)')->execute([$name, $pos, ukey(), trim((string)$p('grp', ''))]);
         $id = (int)$U->lastInsertId();
         // optional: Inhalte eines Ordners oder einer Suche übernehmen
         $add = $p('uids', []);
@@ -458,6 +475,32 @@ switch ($a) {
         $U->prepare('delete from lists where id=?')->execute([(int)$p('id')]);
         $U->prepare("delete from shares where kind='list' and ref=?")->execute([(string)(int)$p('id')]);
         json_out(['lists' => lists_overview()]);
+
+    // Mappe in eine Sammelmappe legen ('' = herausnehmen)
+    case 'list_group':
+        own_list((int)$p('id'));
+        $U->prepare('update lists set grp=? where id=?')->execute([trim((string)$p('grp', '')), (int)$p('id')]);
+        json_out(['lists' => lists_overview()]);
+
+    // Sammelmappe umbenennen (alle Mappen darin)
+    case 'group_rename':
+        $to = trim((string)$p('to', ''));
+        if ($to === '') json_out(['error' => 'Name fehlt'], 400);
+        $U->prepare('update lists set grp=? where grp=? and user=?')->execute([$to, (string)$p('from'), ukey()]);
+        json_out(['lists' => lists_overview()]);
+
+    // In welchen eigenen Mappen liegen diese Einträge schon? → {Mappe: Anzahl}
+    case 'list_has':
+        $uids = array_slice((array)$p('uids', []), 0, 200);
+        $q = $U->prepare('select distinct l.id from list_items i join lists l on l.id=i.list_id where (i.sha1=? or i.uid=?) and l.user=?');
+        $has = [];
+        foreach ($uids as $uid) {
+            $f = get_file_by((string)$uid, null);
+            if (!$f) continue;
+            $q->execute([$f['key'] ?? $f['sha1'], $f['uid'], ukey()]);
+            foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $lid) $has[$lid] = ($has[$lid] ?? 0) + 1;
+        }
+        json_out(['has' => (object)$has]);
 
     case 'lists_reorder':
         $st = $U->prepare('update lists set pos=? where id=? and user=' . $U->quote(ukey()));
@@ -1144,6 +1187,14 @@ function search(callable $p): array
     return ['total' => $total, 'items' => $page, 'dances' => array_map('count', $dfac)];
 }
 
+/** eigener Notizzettel zu einem Stück ('' = keiner) */
+function my_note(array $f): string
+{
+    $q = udb()->prepare('select text from notes where user=? and (sha1=? or uid=?) limit 1');
+    $q->execute([ukey(), $f['key'] ?? $f['sha1'], $f['uid']]);
+    return (string)($q->fetchColumn() ?: '');
+}
+
 /** Mappen der anderen Benutzer (nur mit Recht „Mappen der anderen sehen“) */
 function others_lists(): array
 {
@@ -1166,7 +1217,7 @@ function is_ad_page(string $nt): bool
 
 function lists_overview(): array
 {
-    $q = udb()->prepare('select l.id, l.name, l.pos, count(i.id) n, sum(i.done) done
+    $q = udb()->prepare('select l.id, l.name, l.pos, l.grp, count(i.id) n, sum(i.done) done
         from lists l left join list_items i on i.list_id=l.id where l.user=? group by l.id order by l.pos, l.id');
     $q->execute([ukey()]);
     return $q->fetchAll();
