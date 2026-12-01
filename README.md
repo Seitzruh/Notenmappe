@@ -66,10 +66,17 @@ Kurzfassung:
 ## Was die App kann
 
 - **Suche** über Titel, Ordner, PDF-Eigenschaften und den Text in den Dateien (bei Fotos per Texterkennung).
+  Unter dem Suchfeld stehen deine letzten Suchbegriffe und beim Tippen passende Titel. Umlaute sind egal
+  („landler“ findet auch „Ländler“).
 - **Filter**: Hauptordner (z. B. Griffschrift, Noten), Tanzart, Merkmale (Lied, Weihnachten …), kombinierbar.
 - **Ordner** wie am PC. Exakte Kopien in mehreren Ordnern erscheinen in der Suche nur einmal.
   Jeder Hauptordner ist zugleich ein Filter. Neue Hauptordner legt man mit „+“ bei „Ordner“ oder beim Hochladen an.
 - **Mappen**: Stücke zusammenstellen (z. B. für eine Probe) und per Ziehen (⋮⋮) sortieren. Favoriten markierst du mit einem Stern.
+  Viele Mappen ordnest du in **Sammelmappen** (z. B. „Auftritte 2026“), die sich links auf- und zuklappen lassen.
+  Bei jedem Stück siehst du, in welchen Mappen es schon liegt. Beim Ablegen ist die zuletzt benutzte Mappe gleich markiert.
+- **📝 Notizzettel**: Zu jedem Stück eine kurze Notiz, z. B. Schlagmuster (↓ ↓↑ ↑↓↑), Kapo oder Tonart.
+  Sie liegt beim Spielen als kleiner gelber Zettel über den Noten, lässt sich verschieben und zusammenklappen
+  und funktioniert bei PDF, Fotos und Bildern gleich. Die Datei selbst bleibt unverändert, die Notiz sieht nur du.
 - **Spielen ▶**: Alle Stücke der Ansicht laufen hintereinander, wahlweise 1, 2 oder 3 Seiten nebeneinander.
   Blättern geht mit Tippen, Wischen, den Pfeiltasten oder einem Bluetooth-Fußpedal.
 - **Hochladen im Browser**: Foto mit dem Handy, PDF oder Bild. Mehrere Fotos werden zu einer PDF, und der
