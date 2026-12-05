@@ -289,6 +289,7 @@ body.dropping::after { content: 'Loslassen zum Hochladen'; position: fixed; inse
 #folderBar .crumb { border: 0; background: none; color: var(--accent, #2f6b4f); padding: 4px 4px; cursor: pointer; font: inherit; }
 #folderBar .crumb.on { color: inherit; font-weight: 600; cursor: default; }
 #folderBar .csep { opacity: .5; }
+.tree .fic { display: inline-block; width: 22px; text-align: center; margin-right: 4px; }
 .up-ic { display: inline-flex; }
 .up-ic svg { display: block; }
 .nav-h .nav-open { cursor: pointer; }

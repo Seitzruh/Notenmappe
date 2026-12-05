@@ -122,7 +122,7 @@ async function boot() {
   const q = $('q');
   q.addEventListener('input', debounce(() => {
     S.q = q.value.trim();
-    // Suche bleibt in der gewählten Ansicht (Ordner samt Unterordnern, Mappe, Favoriten …) – erst „♫ Alle“ hebt das auf
+    // Suche bleibt in der gewählten Ansicht (Ordner samt Unterordnern, Mappe, Favoriten …) – erst „🔍 Alles durchsuchen“ hebt das auf
     if (S.q && ['tree', 'shares', 'folders'].includes(S.view.type)) {
       S.view = { type: 'all' };
       history.replaceState(null, '', '#v=all');
@@ -352,7 +352,7 @@ function renderNav() {
   const nav = $('nav');
   const kids = [
     I.can_upload ? h('button', { class: 'btn primary upload-btn', onclick: () => startUpload() }, '⬆ Noten hochladen') : null,
-    navItem('♫', 'Alle', null, { type: 'all' }),
+    navItem('🔍', 'Suche', null, { type: 'all' }),
     navItem('♥', 'Favoriten', I.stars || null, { type: 'stars' }),
     navItem('🕘', 'Zuletzt geöffnet', null, { type: 'recent' }),
     canOffline() ? navItem('📴', 'Offline gespeichert', packs().length || null, { type: 'offline' }) : null,
@@ -360,10 +360,7 @@ function renderNav() {
     ...navSection('lists', 'Meine Mappen', h('button', { title: 'Neue Mappe', onclick: (e) => { e.stopPropagation(); newListDialog(); } }, '+'),
       I.lists.length ? listNavItems(I.lists, off)
         : [h('div', { class: 'nav-i off' }, h('span', { class: 'ic' }), h('span', { class: 'lbl' }, 'noch keine – mit + anlegen'))]),
-    // Kategorie antippen → „Alle“ mit genau dieser Kategorie im Filter oben; leere ausgeblendet
-    ...navSection('catinfo', 'Kategorien', null,
-      filledSources().map((s) => h('button', { class: 'nav-i', title: s.label + ' – im Filter einstellen', onclick: () => pickCategory(s.key) },
-        h('span', { class: 'ic' }, iconFor(s.key)), h('span', { class: 'lbl' }, s.label), h('span', { class: 'n' }, s.n)))),
+    // Kategorien stehen nicht mehr eigens links: die Hauptordner tragen ihr Symbol, gefiltert wird in der Suche oben
     ...(I.others_lists?.length ? navSection('others', 'Mappen der anderen', null,
       I.others_lists.map((l) => navItem(off.has(String(l.id)) ? '⬇' : '👤', `${l.name} (${l.owner})`, l.n, { type: 'list', id: String(l.id) }))) : []),
     ...navSection('folders', 'Ordner', I.can_upload ? h('button', { title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: (e) => { e.stopPropagation(); newSubfolder(''); } }, '+') : null,
@@ -386,15 +383,8 @@ function renderNav() {
   renderTree();
 }
 
-/** Kategorie aus der Leiste links: in „Alle“ wechseln und rechts im Filter nur diese Kategorie wählen */
-function pickCategory(key) {
-  if (S.view.type !== 'all') setView({ type: 'all' });
-  else document.body.classList.remove('menu');
-  S.f.src.clear();
-  S.f.src.add(key);
-  refresh();
-}
-
+/** Symbol eines Hauptordners (= Kategorie); eigene Hauptordner bekommen das Ordner-Symbol */
+const folderIcon = (f) => (f.parent ? '📁' : { gs: '🪗', gsb: '🪗', noten: '𝄞', texte: '✎', gitarre: '🎸', videos: '▶', audio: '🎧' }[f.src] || '📁');
 const iconFor = (k) => ({ gs: '🪗', gsb: '🪗', noten: '𝄞', texte: '✎', gitarre: '🎸', videos: '▶', up: '⬆', audio: '🎧', sonstiges: '📎' }[k] || '•');
 
 async function renderTree() {
@@ -430,7 +420,7 @@ async function renderTree() {
           }
           if (hasKids) { S.open.add(f.path); localStorage.setItem('nm.open', JSON.stringify([...S.open])); }
           setView({ type: 'folder', id: f.path });
-        } }, label, f.private === 1 ? h('span', { class: 'lock', title: 'Privat – nur für dich' }, ' 🔒') : null),
+        } }, depth === 0 ? h('span', { class: 'fic' }, folderIcon(f)) : null, label, f.private === 1 ? h('span', { class: 'lock', title: 'Privat – nur für dich' }, ' 🔒') : null),
         h('span', { class: 'n' }, f.n));
       dropTarget(el, f.path);
       out.push(el);
@@ -609,7 +599,7 @@ function showError(e) {
 
 function viewTitle() {
   const v = S.view;
-  if (v.type === 'all') return 'Alle';
+  if (v.type === 'all') return 'Suche';
   if (v.type === 'stars') return 'Favoriten';
   if (v.type === 'recent') return 'Zuletzt geöffnet';
   if (v.type === 'uploads') return 'Neu hochgeladen (3 Tage)';
@@ -633,8 +623,8 @@ function renderHead() {
   vt.querySelector('.to-all')?.remove();
   // Suchfeld zeigt, wo gesucht wird
   $('q').placeholder = S.view.type === 'folder' ? `In „${S.view.id.split('/').pop()}“ und Unterordnern suchen …`
-    : S.view.type === 'all' ? 'Suchen: Titel, Ordner, Text …' : `In „${viewTitle()}“ suchen …`;
-  if (!vt.hidden) vt.append(h('button', { class: 'btn primary to-all', title: 'Einschränkung beenden – alle Stücke zeigen (Filter bleiben)', onclick: () => setView({ type: 'all' }) }, '♫ Alle'));
+    : ['all', 'folders'].includes(S.view.type) ? 'Suchen: Titel, Ordner, Text …' : `In „${viewTitle()}“ suchen …`;
+  if (!vt.hidden) vt.append(h('button', { class: 'btn primary to-all', title: 'Zur Suche über alle Stücke (nicht nur in dieser Ansicht)', onclick: () => setView({ type: 'all' }) }, '🔍 Alles durchsuchen'));
   renderFolderBar();
   const n = S.view.type === 'list' ? filteredListItems().length : S.total;
   const nSub = subFolders().length;
@@ -1110,7 +1100,7 @@ function renderRows() {
   // Ordneransicht: zuerst die Unterordner (antippen = eine Ebene tiefer), darunter die Stücke dieses Ordners
   const dirs = subFolders().map((f) => {
     const el = h('div', { class: 'row folder-row', title: 'Ordner öffnen', onclick: () => setView({ type: 'folder', id: f.path }) },
-      h('div', { class: 'thumb' }, '📁'),
+      h('div', { class: 'thumb' }, folderIcon(f)),
       h('div', { class: 'r-main' },
         h('div', { class: 'r-title' }, f.parent ? f.name : srcLabel(f.src) || f.name, f.private === 1 ? ' 🔒' : '')),
       h('span', { class: 'fn' }, f.n === 1 ? '1 Eintrag' : `${f.n} Einträge`),
@@ -1575,11 +1565,8 @@ async function openDetail(it) {
     // gleich darunter: in welchem Ordner (bei gleichen Kopien: in welchen Ordnern) das Stück liegt
     f.folders?.length ? h('div', { class: 'card' }, h('h3', {}, f.folders.length > 1 ? `In ${f.folders.length} Ordnern` : 'Im Ordner'),
       h('ul', { class: 'linklist' }, ...f.folders.map((x) => h('li', {}, h('button', { class: 'linkish', title: x.linked ? 'Frühere Kopie „' + x.name + '“ (gelöscht, hier verknüpft)' : 'Diesen Ordner öffnen', onclick: () => setView({ type: 'folder', id: x.folder }) }, (x.linked ? '↪ ' : '📁 ') + folderLabel(x.folder)))))) : null,
-    h('div', { class: 'card' }, h('h3', {}, 'Angaben', h('small', { class: 'hint', style: 'font-weight:400;margin-left:8px' }, 'direkt änderbar')), h('dl', { class: 'kv kv-edit' },
-      ...inlineFields(f, it),
-      ...kv('Datei', f.name), ...kv('Größe', f.size ? fmtSize(f.size) + (f.pages ? ` · ${f.pages} Seite${f.pages > 1 ? 'n' : ''}` : '') : ''),
-      ...kv('Geändert', f.mtime ? fmtDate(f.mtime) : ''),
-      ...Object.entries(f.meta || {}).flatMap(([k, v]) => kv(k, v)))),
+    // Stimmen & Fassungen stehen vor den Angaben
+    voicesCard(f),
     it.variants ? h('div', { class: 'card' }, h('h3', {}, `Varianten (${it.variants.length})`),
       h('ul', { class: 'linklist' }, ...it.variants.map((v, i) => h('li', {},
         h('button', { class: 'linkish', onclick: () => openViewer(it.variants, i) }, '▶ ' + (v.variant || 'ganzes Stück')),
@@ -1594,7 +1581,11 @@ async function openDetail(it) {
         f.part_src === 'eigen' ? 'Aus deinem Inhaltsverzeichnis.' : f.part_src === 'lesezeichen' ? 'Aus den Lesezeichen der PDF.' : 'Automatisch erkannt – kann falsch sein.',
         ' ', h('button', { class: 'linkish', onclick: () => tocEditor(f.heft_item) }, 'Inhalt bearbeiten'))) : null,
     f.toc ? tocCard(f) : null,
-    voicesCard(f),
+    h('div', { class: 'card' }, h('h3', {}, 'Angaben', h('small', { class: 'hint', style: 'font-weight:400;margin-left:8px' }, 'direkt änderbar')), h('dl', { class: 'kv kv-edit' },
+      ...inlineFields(f, it),
+      ...kv('Datei', f.name), ...kv('Größe', f.size ? fmtSize(f.size) + (f.pages ? ` · ${f.pages} Seite${f.pages > 1 ? 'n' : ''}` : '') : ''),
+      ...kv('Geändert', f.mtime ? fmtDate(f.mtime) : ''),
+      ...Object.entries(f.meta || {}).flatMap(([k, v]) => kv(k, v)))),
     // Notizzettel (z. B. Schlagmuster) – erscheint auch in der Anzeige über den Noten
     f.kind !== 'text' ? h('div', { class: 'card' }, h('h3', {}, '📝 Meine Notiz'),
       f.mynote ? h('pre', { class: 'note-pre' }, f.mynote) : h('div', { class: 'hint' }, 'Noch keine Notiz – z. B. Schlagmuster, Kapo, Tonart.'),

@@ -86,6 +86,7 @@ die Notenmappe deine Ordner so, wie sie dort sind. Alles Weitere baut darauf auf
   Ebene für Ebene hinunter und mit „Ebene höher“ wieder zurück. Ein Ordner zeigt seine Unterordner und nur die Stücke,
   die direkt darin liegen. Die Suche in einem Ordner durchsucht auch seine Unterordner.
 - **Kategorien** musst du nicht eigens pflegen: Jeder Hauptordner ist zugleich eine Kategorie und damit ein Filter.
+  Du findest sie in der „🔍 Suche“ als Knöpfe über der Liste; die Hauptordner tragen links dasselbe Symbol (🪗, 𝄞, 🎸 …).
   Wer einen neuen Hauptordner anlegt, bekommt automatisch eine neue Kategorie. Liegt ein einzelnes Stück einmal im
   „falschen“ Hauptordner, lässt sich seine Kategorie im Detail des Stücks ändern, ohne es zu verschieben.
 - **Mappen** enthalten keine Kopien, sondern nur Verweise. Dasselbe Stück kann in beliebig vielen Mappen liegen und
