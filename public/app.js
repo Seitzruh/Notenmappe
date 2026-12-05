@@ -1572,6 +1572,9 @@ async function openDetail(it) {
       f.lists?.length ? h('ul', { class: 'linklist' }, ...f.lists.map((l) => h('li', {},
         h('button', { class: 'linkish', onclick: () => setView({ type: 'list', id: String(l.id) }) }, '☰ ' + (l.grp ? l.grp + ' › ' : '') + l.name))))
         : h('div', { class: 'hint' }, 'Noch in keiner Mappe.')),
+    // gleich darunter: in welchem Ordner (bei gleichen Kopien: in welchen Ordnern) das Stück liegt
+    f.folders?.length ? h('div', { class: 'card' }, h('h3', {}, f.folders.length > 1 ? `In ${f.folders.length} Ordnern` : 'Im Ordner'),
+      h('ul', { class: 'linklist' }, ...f.folders.map((x) => h('li', {}, h('button', { class: 'linkish', title: x.linked ? 'Frühere Kopie „' + x.name + '“ (gelöscht, hier verknüpft)' : 'Diesen Ordner öffnen', onclick: () => setView({ type: 'folder', id: x.folder }) }, (x.linked ? '↪ ' : '📁 ') + folderLabel(x.folder)))))) : null,
     h('div', { class: 'card' }, h('h3', {}, 'Angaben', h('small', { class: 'hint', style: 'font-weight:400;margin-left:8px' }, 'direkt änderbar')), h('dl', { class: 'kv kv-edit' },
       ...inlineFields(f, it),
       ...kv('Datei', f.name), ...kv('Größe', f.size ? fmtSize(f.size) + (f.pages ? ` · ${f.pages} Seite${f.pages > 1 ? 'n' : ''}` : '') : ''),
@@ -1582,8 +1585,6 @@ async function openDetail(it) {
         h('button', { class: 'linkish', onclick: () => openViewer(it.variants, i) }, '▶ ' + (v.variant || 'ganzes Stück')),
         h('span', { style: 'margin-left:auto;color:var(--muted);font-size:12px' }, fmtSize(v.size))))),
       h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => addFromDetail(it.variants.map((v) => v.uid)) }, '+ alle Varianten zur Mappe')) : null,
-    f.folders?.length ? h('div', { class: 'card' }, h('h3', {}, f.folders.length > 1 ? `Liegt in ${f.folders.length} Ordnern` : 'Ordner'),
-      h('ul', { class: 'linklist' }, ...f.folders.map((x) => h('li', {}, h('button', { class: 'linkish', title: x.linked ? 'Frühere Kopie „' + x.name + '“ (gelöscht, hier verknüpft)' : '', onclick: () => setView({ type: 'folder', id: x.folder }) }, (x.linked ? '↪ ' : '📁 ') + x.folder))))) : null,
     f.heft_item ? h('div', { class: 'card' }, h('h3', {}, 'Aus dem Heft'),
       h('ul', { class: 'linklist' }, h('li', {},
         h('button', { class: 'linkish', onclick: () => openDetail(f.heft_item) }, '📖 ' + f.heft_item.title),
