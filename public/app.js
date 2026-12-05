@@ -353,22 +353,21 @@ function renderNav() {
     I.can_upload ? h('button', { class: 'btn primary upload-btn', onclick: () => startUpload() }, '⬆ Noten hochladen') : null,
     navItem('🔍', 'Suche', null, { type: 'all' }),
     navItem('♥', 'Favoriten', I.stars || null, { type: 'stars' }),
-    navItem('🕘', 'Zuletzt geöffnet', null, { type: 'recent' }),
-    canOffline() ? navItem('📴', 'Offline gespeichert', packs().length || null, { type: 'offline' }) : null,
-    I.uploads ? navItem('⬆', 'Neu hochgeladen', I.uploads, { type: 'uploads' }) : null,
+    ...navSection('folders', 'Ordner', I.can_upload ? h('button', { title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: (e) => { e.stopPropagation(); newSubfolder(''); } }, '+') : null,
+      [h('div', { class: 'tree', id: 'tree' })], { type: 'folders' }),
     ...navSection('lists', 'Meine Mappen', h('button', { title: 'Neue Mappe', onclick: (e) => { e.stopPropagation(); newListDialog(); } }, '+'),
       I.lists.length ? listNavItems(I.lists, off)
         : [h('div', { class: 'nav-i off' }, h('span', { class: 'ic' }), h('span', { class: 'lbl' }, 'noch keine – mit + anlegen'))]),
-    // Kategorien stehen nicht mehr eigens links: die Hauptordner tragen ihr Symbol, gefiltert wird in der Suche oben
     ...(I.others_lists?.length ? navSection('others', 'Mappen der anderen', null,
       I.others_lists.map((l) => navItem(off.has(String(l.id)) ? '⬇' : '👤', `${l.name} (${l.owner})`, l.n, { type: 'list', id: String(l.id) }))) : []),
-    ...navSection('folders', 'Ordner', I.can_upload ? h('button', { title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: (e) => { e.stopPropagation(); newSubfolder(''); } }, '+') : null,
-      [h('div', { class: 'tree', id: 'tree' })], { type: 'folders' }),
     ...navSection('more', 'Weiteres', null, [
       navItem('🔗', 'Freigaben', null, { type: 'shares' }),
-      I.owner && I.hidden_n ? navItem('🙈', 'Ausgeblendet', I.hidden_n, { type: 'hidden' }) : null,
       I.admin && I.auth ? h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); usersDialog(); } },
         h('span', { class: 'ic' }, '👥'), h('span', { class: 'lbl' }, 'Benutzer')) : null,
+      navItem('🕘', 'Zuletzt geöffnet', null, { type: 'recent' }),
+      I.uploads ? navItem('⬆', 'Neu hochgeladen', I.uploads, { type: 'uploads' }) : null,
+      canOffline() ? navItem('📴', 'Offline gespeichert', packs().length || null, { type: 'offline' }) : null,
+      I.owner && I.hidden_n ? navItem('🙈', 'Ausgeblendet', I.hidden_n, { type: 'hidden' }) : null,
       // Urheberangabe + Quellcode (AGPL-3.0, Zusatzbedingung 7(b) in NOTICE.md) – bei Weiterentwicklung erhalten
       h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); aboutDialog(); } },
         h('span', { class: 'ic' }, 'ⓘ'), h('span', { class: 'lbl' }, 'Über die Notenmappe')),
@@ -1563,7 +1562,7 @@ async function openDetail(it) {
         }
         loadInfo();
       } }, f.star ? '♥ Favorit' : '♡ Favorit'),
-      f.url ? h('button', { class: 'btn', onclick: () => shareDialog(f) }, '⤴ Senden / Teilen') : null,
+      f.url ? h('button', { class: 'btn', title: 'Als Link freigeben oder die Datei direkt senden', onclick: () => shareDialog(f) }, '🔗 Freigabe') : null,
       f.url ? h('a', { class: 'btn', href: f.url + '&dl=1', download: f.name }, '⬇ Laden') : null,
       f.url && canOffline() ? (findPack('file:' + f.uid)
         ? h('button', { class: 'btn', title: 'Ist offline gespeichert – tippen zum Entfernen', onclick: async () => { await removePack('file:' + f.uid); toast('Offline-Kopie entfernt'); openDetail(it); } }, '📴 ✓ offline')
@@ -1799,7 +1798,7 @@ async function shareDialog(file, list = null, folder = null, group = null) {
   const folderName = folder ? folder.split('/').map((x, i) => i ? x : (S.info.sources.find((s) => s.key === x)?.label || x)).join(' › ') : '';
   const noteInp = h('input', { type: 'text', maxlength: 200, placeholder: 'Bemerkung, z. B. „für Franz“ (nur für dich sichtbar)' });
   const act = await dialog((done) => [
-    h('h3', {}, group ? `Sammelmappe „${group}“ für Mitspieler freigeben` : folder ? `Ordner „${folderName}“ freigeben` : list ? `Mappe „${list.name}“ für Mitspieler freigeben` : `„${file.title}“ senden`),
+    h('h3', {}, group ? `Sammelmappe „${group}“ für Mitspieler freigeben` : folder ? `Ordner „${folderName}“ freigeben` : list ? `Mappe „${list.name}“ für Mitspieler freigeben` : `„${file.title}“ freigeben`),
     noteInp,
     h('div', { class: 'pick' },
       canFile ? h('button', { class: 'btn primary', onclick: () => done('file') }, '📎 Datei direkt senden (WhatsApp, Mail …)') : null,
@@ -1844,7 +1843,7 @@ async function showShares() {
   let list;
   try { list = await api('shares'); } catch (e) { return showError(e); }
   $('count').textContent = `${list.length} Links`;
-  if (!list.length) return $('results').replaceChildren(h('div', { class: 'empty' }, 'Noch keine Freigabe-Links. Über „Senden / Teilen“ bei einem Stück oder „🔗 Freigabe“ bei einer Mappe oder einem Ordner erstellen. Eine ganze Sammelmappe: links aufklappen, „Sammelmappe freigeben“.'));
+  if (!list.length) return $('results').replaceChildren(h('div', { class: 'empty' }, 'Noch keine Freigabe-Links. Über „🔗 Freigabe“ bei einem Stück, einer Mappe oder einem Ordner erstellen. Eine ganze Sammelmappe: links aufklappen, „Sammelmappe freigeben“.'));
   $('results').replaceChildren(...list.map((s) => {
     const url = new URL('share.html?t=' + s.token, location.href).href;
     const expired = s.expires && new Date(s.expires.replace(' ', 'T') + 'Z') < new Date();
