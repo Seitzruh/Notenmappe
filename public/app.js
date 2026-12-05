@@ -1526,6 +1526,9 @@ async function openDetail(it) {
   document.querySelectorAll('.row').forEach((r) => r.classList.toggle('sel', r.dataset.uid === it.uid));
   const d = $('detail');
   document.body.classList.add('detail-open');
+  // schmaler Bildschirm (Tablet hochkant): die Eigenschaften liegen über der Liste – Menü links gleich ausblenden.
+  // Nur beim Öffnen: wer es mit ☰ zurückholt, behält es beim Wechsel zum nächsten Stück.
+  if (d.hidden && matchMedia('(min-width: 761px) and (max-width: 1100px) and (orientation: portrait)').matches) document.body.classList.add('side-off');
   if (d.hidden) history.pushState({ nmDetail: 1 }, '', location.href);
   d.hidden = false;
   d.replaceChildren(h('div', { class: 'empty' }, 'Lädt …'));
