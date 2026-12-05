@@ -177,11 +177,13 @@ export function filterOffline(items, p) {
   const low = (s) => (s || '').toLowerCase();
   const terms = low(p.q).split(/\s+/).filter((t) => t.length >= 2);
   const srcs = p.src ? p.src.split(',') : null;
+  const tops = p.top ? p.top.split(',') : null;   // Hauptordner
   const dances = p.dance ? p.dance.split(',') : null;
   const tags = p.tag ? p.tag.split(',') : null;
   const inFolder = (it) => [it.folder, ...(it.linked || [])].some((f) => f && (f === p.folder || (p.deep !== '0' && f.startsWith(p.folder + '/'))));
   return items.filter((it) =>
     (!srcs || srcs.includes(it.cat) || srcs.includes(it.src))
+    && (!tops || tops.includes((it.folder || '').split('/')[0]))
     && (!p.folder || inFolder(it))
     && (!dances || dances.includes(it.dance))
     && (!tags || (it.tags || []).some((t) => tags.includes(t)))

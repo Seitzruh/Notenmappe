@@ -126,6 +126,8 @@ function udb(): PDO
             src_folder text default '', dst text default '', name text default '', user text default '',
             at text default current_timestamp)");
         $db->exec('create table if not exists fs_state(key text primary key, value text)');
+        // selbst gewähltes Symbol je Hauptordner (= Kategorie), z. B. gs → 🪗
+        $db->exec('create table if not exists folder_icons(path text primary key, icon text)');
         // eigene Merklisten je Benutzer: user = '' gehört dem Besitzer (erster Benutzer bzw. lokal)
         foreach (['lists', 'shares'] as $t) {
             $c = array_column($db->query("pragma table_info($t)")->fetchAll(), 'name');

@@ -259,7 +259,6 @@ function navItem(icon, label, n, view, extra = {}) {
 const navClosed = new Set(JSON.parse(localStorage.getItem('nm.navClosed') || '[]'));
 const navOpened = new Set(JSON.parse(localStorage.getItem('nm.navOpened') || '[]'));
 const NAV_DEFAULT_CLOSED = new Set(['catinfo']);   // im Grundzustand zugeklappt
-const filledSources = () => S.info.sources.filter((s) => !s.alias && s.n > 0);
 function navSection(key, label, extra, items, view = null) {
   const dflt = NAV_DEFAULT_CLOSED.has(key);
   const closed = dflt ? !navOpened.has(key) : navClosed.has(key);
@@ -384,8 +383,37 @@ function renderNav() {
 }
 
 /** Symbol eines Hauptordners (= Kategorie); eigene Hauptordner bekommen das Ordner-Symbol */
-const folderIcon = (f) => (f.parent ? '📁' : { gs: '🪗', gsb: '🪗', noten: '𝄞', texte: '✎', gitarre: '🎸', videos: '▶', audio: '🎧' }[f.src] || '📁');
-const iconFor = (k) => ({ gs: '🪗', gsb: '🪗', noten: '𝄞', texte: '✎', gitarre: '🎸', videos: '▶', up: '⬆', audio: '🎧', sonstiges: '📎' }[k] || '•');
+const STD_ICONS = { gs: '🪗', gsb: '🪗', noten: '𝄞', texte: '✎', gitarre: '🎸', videos: '▶', audio: '🎧' };
+const keyIcon = (k) => S.info.folder_icons?.[k] || STD_ICONS[k] || '📁';   // selbst gewählt, sonst vorgegeben
+const folderIcon = (f) => (f.parent ? '📁' : keyIcon(f.path));
+// Symbole zur Auswahl für Hauptordner – dazu ein Feld für ein beliebiges eigenes
+const ICON_CHOICES = ['📁', '🗂️', '🪗', '🎸', '𝄞', '🎼', '🎵', '🎶', '🎹', '🎻', '🎺', '🎷', '🥁', '🪕', '🪈', '📯', '🔔', '🎤', '🎧', '📻',
+  '✎', '📝', '📖', '📚', '📜', '▶', '🎬', '📷', '🎄', '⭐', '❤️', '🎉', '🎂', '💒', '⛪', '🍺', '💃', '🕺', '👶', '🧒', '🏔️', '🌲', '☀️', '❄️', '🏠', '🚌', '📎', '🔒'];
+/** Auswahl eines Symbols: Raster zum Antippen und ein Feld für ein eigenes Zeichen; .value liefert die Wahl */
+function iconPicker(current) {
+  const box = h('div', { class: 'icon-pick' });
+  box.value = current || '📁';
+  const mark = () => btns.forEach((b) => b.classList.toggle('on', b.textContent === box.value));
+  const own = h('input', { type: 'text', maxlength: 8, placeholder: 'eigenes', title: 'Beliebiges Zeichen oder Emoji eintippen', value: ICON_CHOICES.includes(box.value) ? '' : box.value,
+    oninput: () => { box.value = own.value.trim() || '📁'; mark(); } });
+  const btns = ICON_CHOICES.map((ic) => h('button', { type: 'button', class: 'ip-i', onclick: () => { box.value = ic; own.value = ''; mark(); } }, ic));
+  mark();
+  box.append(...btns, own);
+  setTimeout(() => { if (document.activeElement === own && !own.value) own.blur(); }, 80);   // am Handy nicht gleich die Tastatur öffnen
+  return box;
+}
+async function folderIconDialog(key) {
+  const pick = iconPicker(keyIcon(key));
+  const ok = await dialog((done) => [h('h3', {}, `Symbol für „${srcLabel(key)}“`), pick,
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
+      h('button', { class: 'btn primary', onclick: () => done(true) }, 'Übernehmen'))]);
+  if (!ok) return;
+  try {
+    await api('folder_icon', {}, { path: key, icon: pick.value === (STD_ICONS[key] || '📁') ? '' : pick.value });
+    await loadInfo();
+    refresh();
+  } catch (e) { toast(e.message, 5000); }
+}
 
 async function renderTree() {
   if (!S.folders) {
@@ -440,9 +468,9 @@ function searchParams() {
   // beim Suchen ist „Beste Treffer zuerst“ vorbelegt
   params.sort = S.sort || 'rank';   // „Beste Treffer zuerst“ ist vorbelegt (ohne Suche: wie Titel A–Z)
   if (S.minr) params.minr = S.minr;
-  const src = new Set(S.f.src);
-  if (v.type === 'src') src.add(v.id);
-  if (src.size) params.src = [...src].join(',');
+  // Filter-Knöpfe oben = Hauptordner (oberste Ebene der Ordner)
+  if (S.f.src.size) params.top = [...S.f.src].join(',');
+  if (v.type === 'src') params.src = v.id;   // frühere Kategorie-Ansicht (alte Lesezeichen, Offline-Pakete)
   if (S.f.dance.size) params.dance = [...S.f.dance].join(',');
   if (S.f.tag.size) params.tag = [...S.f.tag].join(',');
   if (S.f.kind.size) params.kind = [...S.f.kind].join(',');
@@ -643,7 +671,7 @@ function renderHead() {
         if (!S.ordering && (S.q || S.f.dance.size || S.f.tag.size)) return toast('Zum Sortieren erst Suche/Filter leeren');
         S.ordering = !S.ordering; renderList();
       } }, S.ordering ? '✓ Reihenfolge fertig' : '↕ Reihenfolge'),
-      h('button', { class: 'btn sm', title: 'Mitspieler sehen die Mappe über einen Link – ohne Konto', onclick: () => shareDialog(null, L) }, '🔗 Für Mitspieler freigeben'),
+      h('button', { class: 'btn sm', title: 'Mitspieler sehen die Mappe über einen Link – ohne Konto', onclick: () => shareDialog(null, L) }, '🔗 Freigabe'),
       !S.info.can_upload ? null : h('button', { class: 'btn sm', title: 'Noten hochladen und gleich in diese Mappe legen', onclick: () => startUpload([], { listId: L.id }) }, '⬆ Hochladen'),
       h('button', { class: 'btn sm', title: 'Stück ohne Noten als Hinweis eintragen (z. B. auswendig gespielt)', onclick: () => textItemDialog(null, L) }, '📝 Ohne Noten'),
       h('button', { class: 'btn sm', onclick: () => listMenu(L) }, '⋯'),
@@ -738,7 +766,8 @@ function renderFolderBar() {
     h('div', { class: 'crumbs' },
       S.info.can_upload ? h('button', { class: 'btn sm', title: 'Noten in diesen Ordner hochladen', onclick: () => startUpload([], { folder: v.id }) }, '⤒ Hier hochladen') : null,
       S.info.can_upload ? h('button', { class: 'btn sm', title: 'Neuen Unterordner anlegen', onclick: () => newSubfolder(v.id) }, '+ Unterordner') : null,
-      h('button', { class: 'btn sm', title: 'Diesen Ordner samt Unterordnern per Link freigeben', onclick: () => shareDialog(null, null, v.id) }, '🔗 Freigeben'),
+      h('button', { class: 'btn sm', title: 'Diesen Ordner samt Unterordnern per Link freigeben', onclick: () => shareDialog(null, null, v.id) }, '🔗 Freigabe'),
+      S.info.owner && !sub ? h('button', { class: 'btn sm', title: 'Dem Hauptordner ein anderes Symbol geben', onclick: () => folderIconDialog(v.id) }, keyIcon(v.id) + ' Symbol ändern') : null,
       S.info.owner && sub ? h('button', { class: 'btn sm', title: 'Diesem Ordner einen anderen Namen geben', onclick: () => renameFolder(v.id) }, '✎ Umbenennen') : null,
       S.info.owner && sub ? h('button', { class: 'btn sm', title: 'Diesen Ordner samt Inhalt in einen anderen Ordner legen', onclick: () => moveFolder(v.id) }, '→ Verschieben') : null,
       S.info.can_upload && sub && empty ? h('button', { class: 'btn sm danger', title: 'Diesen leeren Ordner löschen', onclick: () => deleteFolder(v.id) }, '🗑 Ordner löschen') : null,
@@ -917,18 +946,21 @@ function dropTarget(el, path) {
 }
 
 async function newSubfolder(parent) {
+  const pick = !parent && S.info.owner ? iconPicker('📁') : null;
   const name = await dialog((done) => {
     const inp = h('input', { type: 'text', placeholder: 'z. B. Weihnachtslieder', onkeydown: (e) => e.key === 'Enter' && done(inp.value) });
     setTimeout(() => inp.focus(), 50);
     const where = parent ? 'in ' + parent.split('/').map((x, i) => i ? x : (S.info.sources.find((s) => s.key === x)?.label || x)).join(' › ')
       : 'Oberste Ebene – der Hauptordner wird zugleich ein neuer Suchbegriff/Filter (wie Griffschrift, Noten …) und erscheint links und bei der Suche.';
-    return [h('h3', {}, parent ? 'Neuer Unterordner' : 'Neuer Hauptordner (Kategorie)'), h('p', { class: 'hint' }, where), inp,
+    return [h('h3', {}, parent ? 'Neuer Unterordner' : 'Neuer Hauptordner'), h('p', { class: 'hint' }, where), inp,
+      ...(pick ? [h('p', { class: 'hint', style: 'margin:10px 0 4px' }, 'Symbol:'), pick] : []),
       h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
         h('button', { class: 'btn primary', onclick: () => done(inp.value) }, 'Anlegen'))];
   });
   if (!name?.trim()) return;
   try {
     const r = await api('vfolder_create', {}, { path: (parent ? parent + '/' : '') + name.trim() });
+    if (pick && pick.value !== '📁') await api('folder_icon', {}, { path: r.path, icon: pick.value });
     S.folders = null;
     if (!parent) await loadInfo();   // neue Kategorie
     S.folders = await api('folders');
@@ -945,10 +977,12 @@ function renderFilters() {
     onclick: () => { set.has(key) ? set.delete(key) : set.add(key); S.view.type === 'list' ? renderList() : refresh(); },
   }, label, n ? h('small', {}, n) : null);
   const out = [];
-  if (S.view.type !== 'src' && S.view.type !== 'list') {
-    for (const s of filledSources()) {
-      const c = chip(S.f.src, s.key, s.label);
-      c.title = s.n === 1 ? '1 Eintrag' : `${s.n} Einträge`;   // Anzahl beim Darüberfahren
+  // Hauptordner als Filter (nicht innerhalb eines Ordners – dort ist man schon in einem)
+  if (!['src', 'list', 'folder'].includes(S.view.type)) {
+    if (!S.folders) api('folders').then((r) => { S.folders ??= r; renderFilters(); }).catch(() => {});
+    for (const f of (S.folders || []).filter((x) => !x.parent && (x.n > 0 || S.f.src.has(x.path)))) {
+      const c = chip(S.f.src, f.path, keyIcon(f.path) + ' ' + srcLabel(f.src));
+      c.title = `Nur im Ordner „${srcLabel(f.src)}“ suchen (${f.n === 1 ? '1 Eintrag' : f.n + ' Einträge'})`;
       out.push(c);
     }    out.push(h('span', { class: 'fsep' }));
   }
@@ -1419,7 +1453,7 @@ function viewPackKey() {
 function viewPackName() {
   const p = searchParams();
   const lab = (k) => S.info.sources.find((s) => s.key === k)?.label || k;
-  const parts = [S.view.type === 'all' ? (p.src ? p.src.split(',').map(lab).join(' + ') : 'Alles') : viewTitle()];
+  const parts = [S.view.type === 'all' ? ((p.top || p.src) ? (p.top || p.src).split(',').map(lab).join(' + ') : 'Alles') : viewTitle()];
   if (p.dance) parts.push(p.dance.replace(/,/g, ' + '));
   if (p.tag) parts.push(p.tag.replace(/,/g, ' + '));
   if (p.q) parts.push(`„${p.q}“`);
@@ -1453,7 +1487,7 @@ async function showOffline() {
       est?.usage ? h('span', { class: 'hint' }, `belegt ca. ${fmtBytes(est.usage)}` + (est.quota ? ` · frei ca. ${fmtBytes(est.quota - est.usage)}` : '')) : null,
       navigator.onLine ? h('button', { class: 'btn sm primary', title: 'Die ganze Sammlung auf diesem Gerät speichern (vorher kommt eine Größenangabe)',
         onclick: () => savePack({ key: 'all', type: 'all', name: 'Alles', params: { q: '', in: 'title' } }) }, findPack('all') ? '↻ Alles aktualisieren' : '⬇ Alles offline speichern') : null),
-    ps.length ? null : h('p', { class: 'hint' }, 'So geht’s: eine Mappe, einen Ordner oder eine Kategorie (Filter oben) öffnen und oben „⬇ Offline speichern“ tippen – oder bei einem einzelnen Stück in den Details. Dann ist es auch ohne Internet da.'),
+    ps.length ? null : h('p', { class: 'hint' }, 'So geht’s: eine Mappe oder einen Ordner öffnen (oder in der Suche filtern) und oben „⬇ Offline speichern“ tippen – oder bei einem einzelnen Stück in den Details. Dann ist es auch ohne Internet da.'),
     ...ps.map((p) => h('div', { class: 'off-pack' },
       h('span', { class: 'ic' }, icon[p.type] || '⬇'),
       h('div', { class: 'off-name' }, p.name,
@@ -1603,8 +1637,6 @@ const kv = (k, v) => v ? [h('dt', {}, k), h('dd', {}, v)] : [];
 function inlineFields(f, it) {
   if (f.kind === 'text') return [];
   const save = () => saveInline(f, it);
-  const cat = h('select', { onchange: (e) => { f.cat = e.target.value; f.label = S.info.sources.find((x) => x.key === f.cat)?.label || f.label; save(); } },
-    ...S.info.sources.filter((x) => !x.alias).map((x) => h('option', { value: x.key, selected: x.key === (f.cat || f.src) }, x.label)));
   const ins = h('select', { onchange: (e) => { f.instrument = e.target.value; save(); } },
     h('option', { value: '', selected: !f.instrument }, 'alle / Melodie'),
     ...S.info.instruments.map((x) => h('option', { value: x, selected: x === f.instrument }, x)));
@@ -1635,7 +1667,7 @@ function inlineFields(f, it) {
   const rights = h('select', { onchange: (e) => savePi('rights', e.target.value) },
     ...[['', '? ungeklärt'], ['frei', '✓ frei von Rechten Dritter'], ['geschuetzt', '© geschützt (Rechte Dritter)']]
       .map(([v, l]) => h('option', { value: v, selected: (f.rights || '') === v }, l)));
-  return [h('dt', {}, 'Kategorie'), h('dd', {}, cat), h('dt', {}, 'Instrument'), h('dd', {}, ins),
+  return [h('dt', {}, 'Instrument'), h('dd', {}, ins),
     h('dt', {}, 'Tanzart'), h('dd', {}, dl), h('dt', {}, 'Merkmale'), h('dd', {}, tg),
     h('dt', {}, 'Komponist / Autor'), txt('author', 'z. B. Carl Michael Ziehrer, trad.', 'dl-author', S.info.authors),
     h('dt', { title: 'Wer das Stück umgesetzt/bearbeitet hat oder woher es stammt (z. B. Lehrer, Verlag, ein Heft …)' }, 'Quelle'),
@@ -1744,15 +1776,13 @@ async function editDialog(f, { quiet = false } = {}) {
       ...Object.keys(S.info.dances).concat(['Walzer', 'Polka', 'Boarischer', 'Landler', 'Marsch', 'Plattler', 'Schottisch', 'Mazurka', 'Zwiefacher', 'Jodler'])
         .filter((v, i, a) => a.indexOf(v) === i).map((x) => h('option', { value: x, selected: x === f.dance }, x)));
     const tg = h('input', { type: 'text', value: (f.tags || []).join(', '), placeholder: 'z. B. Lied, Weihnachten, Hochzeit' });
-    const ct = h('select', {}, ...S.info.sources.filter((s) => !s.alias).map((s) => h('option', { value: s.key, selected: s.key === (f.cat || f.src) }, s.label + (s.key === f.src ? ' (Ordner)' : ''))));
     const ins = h('select', {}, h('option', { value: '' }, '– automatisch –'), h('option', { value: '-', selected: f.instrument === '' }, 'alle / Melodie'),
       ...S.info.instruments.map((x) => h('option', { value: x, selected: x === f.instrument }, x)));
     return [h('h3', {}, 'Angaben korrigieren'),
-      h('label', {}, 'Titel'), t, h('label', {}, 'Kategorie'), ct, h('label', {}, 'Instrument (Stimme)'), ins, h('label', {}, 'Tanzart'), dl, h('label', {}, 'Merkmale (mit Komma trennen)'), tg,
-      f.toc ? h('p', { style: 'font-size:12px;color:var(--muted)' }, 'Die Kategorie gilt auch für alle Stücke in diesem Heft.') : null,
+      h('label', {}, 'Titel'), t, h('label', {}, 'Instrument (Stimme)'), ins, h('label', {}, 'Tanzart'), dl, h('label', {}, 'Merkmale (mit Komma trennen)'), tg,
       h('p', { style: 'font-size:12px;color:var(--muted)' }, f.upload ? 'Ändert die Angaben der hochgeladenen Datei.' : 'Ändert nur die Anzeige in der App, nicht die Originaldatei am PC.'),
       h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
-        h('button', { class: 'btn primary', onclick: () => done({ title: t.value.trim(), cat: ct.value === f.src ? '' : ct.value, instrument: ins.value, dance: dl.value, tags: tg.value.split(',').map((x) => x.trim()).filter(Boolean).join('|') || '-' }) }, 'Speichern'))];
+        h('button', { class: 'btn primary', onclick: () => done({ title: t.value.trim(), cat: (f.cat || f.src) === f.src ? '' : f.cat, instrument: ins.value, dance: dl.value, tags: tg.value.split(',').map((x) => x.trim()).filter(Boolean).join('|') || '-' }) }, 'Speichern'))];
   });
   if (!r) return null;
   await api('override', {}, { uid: f.uid, ...r });
@@ -1814,7 +1844,7 @@ async function showShares() {
   let list;
   try { list = await api('shares'); } catch (e) { return showError(e); }
   $('count').textContent = `${list.length} Links`;
-  if (!list.length) return $('results').replaceChildren(h('div', { class: 'empty' }, 'Noch keine Freigabe-Links. Über „Senden / Teilen“ bei einem Stück oder „Für Mitspieler freigeben“ bei einer Mappe erstellen. Eine ganze Sammelmappe: links aufklappen, „Sammelmappe freigeben“.'));
+  if (!list.length) return $('results').replaceChildren(h('div', { class: 'empty' }, 'Noch keine Freigabe-Links. Über „Senden / Teilen“ bei einem Stück oder „🔗 Freigabe“ bei einer Mappe oder einem Ordner erstellen. Eine ganze Sammelmappe: links aufklappen, „Sammelmappe freigeben“.'));
   $('results').replaceChildren(...list.map((s) => {
     const url = new URL('share.html?t=' + s.token, location.href).href;
     const expired = s.expires && new Date(s.expires.replace(' ', 'T') + 'Z') < new Date();
@@ -2483,7 +2513,7 @@ function folderNode(f, depth) {
     const open = S.treeOpen.has(key);
     node.replaceChildren(
       h('div', { class: 'trow folder', style: `padding-left:${depth * 18 + 4}px`, onclick: toggle },
-        twisty(open, toggle), h('span', { class: 'ti' }, depth === 0 ? iconFor(f.src) : '📁'),
+        twisty(open, toggle), h('span', { class: 'ti' }, depth === 0 ? keyIcon(f.src) : '📁'),
         h('span', { class: 'tt' }, label), h('span', { class: 'tn' }, f.n)),
       kids);
     kids.hidden = !open;

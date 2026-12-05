@@ -290,6 +290,11 @@ body.dropping::after { content: 'Loslassen zum Hochladen'; position: fixed; inse
 #folderBar .crumb.on { color: inherit; font-weight: 600; cursor: default; }
 #folderBar .csep { opacity: .5; }
 .tree .fic { display: inline-block; width: 22px; text-align: center; margin-right: 4px; }
+.icon-pick { display: flex; flex-wrap: wrap; gap: 4px; max-width: 420px; }
+.icon-pick .ip-i { width: 38px; height: 38px; font-size: 20px; border: 1px solid var(--line); background: var(--panel); border-radius: 8px; cursor: pointer; padding: 0; }
+.icon-pick .ip-i:hover { border-color: var(--accent); }
+.icon-pick .ip-i.on { border-color: var(--accent); background: var(--sel); box-shadow: 0 0 0 2px var(--accent) inset; }
+.icon-pick input { width: 84px; height: 38px; text-align: center; font-size: 16px; }
 .up-ic { display: inline-flex; }
 .up-ic svg { display: block; }
 .nav-h .nav-open { cursor: pointer; }

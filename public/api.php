@@ -109,7 +109,8 @@ switch ($a) {
             'can_upload' => user_can('upload'),
             'owner' => is_owner(),
             'hidden_n' => is_owner() ? count(hidden_keys()) : 0,
-            'fs_pending' => is_owner() ? fs_pending() : 0,   // Änderungen an Ordnern/Stücken, die der PC noch nachziehen muss
+            'fs_pending' => is_owner() ? fs_pending() : 0,
+            'folder_icons' => (object)array_column($U->query('select path, icon from folder_icons')->fetchAll(), 'icon', 'path'),   // Änderungen an Ordnern/Stücken, die der PC noch nachziehen muss
             'authors' => pinfo_counts('author'),
             'psources' => pinfo_counts('source'),
             'rights' => pinfo_counts('rights'),
@@ -192,6 +193,16 @@ switch ($a) {
 
     case 'fs_delete':
         json_out(fs_delete((array)$p('uids', []), clean_folder((string)$p('from', ''))));
+
+    // Symbol eines Hauptordners wählen ('' = wieder das vorgegebene)
+    case 'folder_icon':
+        if (!is_owner()) json_out(['error' => 'Das Symbol ändern darf nur der Besitzer'], 403);
+        $path = clean_folder((string)$p('path', ''));
+        if ($path === '' || str_contains($path, '/')) json_out(['error' => 'Ein Symbol gibt es nur für Hauptordner'], 400);
+        $icon = mb_substr(trim(preg_replace('/[\x00-\x1f<>&"\']+/u', '', (string)$p('icon', '')) ?? ''), 0, 8);
+        if ($icon === '') $U->prepare('delete from folder_icons where path=?')->execute([$path]);
+        else $U->prepare('insert or replace into folder_icons(path, icon) values(?,?)')->execute([$path, $icon]);
+        json_out(['ok' => true, 'icon' => $icon]);
 
     case 'fs_dir':
         json_out(fs_dir((string)$p('path', ''), (string)$p('to', '')));
@@ -909,7 +920,18 @@ function search(callable $p): array
             $args[] = $folder;
         }
     }
-    $inFolder = fn(string $fo) => $folder === '' || $fo === $folder || ($deep && str_starts_with($fo, $folder . '/'));
+    // top = Hauptordner (oberste Ebene), mehrere mit Komma: Filter-Knöpfe in der Suche
+    $tops = array_values(array_filter(explode(',', (string)$p('top', '')), fn($x) => $x !== ''));
+    if ($tops) {
+        $w = [];
+        foreach ($tops as $t) {
+            $w[] = '(f.folder = ? or substr(f.folder, 1, ?) = ?)';
+            array_push($args, $t, mb_strlen($t) + 1, $t . '/');
+        }
+        $where[] = '(' . implode(' or ', $w) . ')';
+    }
+    $inFolder = fn(string $fo) => ($folder === '' || $fo === $folder || ($deep && str_starts_with($fo, $folder . '/')))
+        && (!$tops || in_array(explode('/', $fo)[0], $tops, true));
     $kinds = array_filter(explode(',', (string)$p('kind', '')));
     if ($kinds) {
         $where[] = 'f.kind in (' . implode(',', array_fill(0, count($kinds), '?')) . ')';
@@ -1070,7 +1092,7 @@ function search(callable $p): array
                 if (isset($bySha[$f['sha1']])) continue;
                 if ($kinds && !in_array($f['kind'], $kinds, true)) continue;
                 $virtFolder = (bool)array_filter($mg[$f['sha1']], fn($x) => $inF($x[0]));
-                $okFolder = $folder === '' || $inF($f['folder']) || $virtFolder;
+                $okFolder = $inF($f['folder']) || $virtFolder;
                 $okQ = $q === '' || isset($rank[(int)$f['id']]) || $cand[$f['sha1']];
                 if (!$okFolder || !$okQ) continue;
                 $add($f, $rank[(int)$f['id']] ?? -5.0, null);
