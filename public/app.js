@@ -132,6 +132,25 @@ async function boot() {
     refresh();
   }, 250));
   $('scope').onchange = (e) => { S.scope = e.target.value; refresh(); };
+  // eigener Knopf zum Leeren – am iPhone zeigt das Suchfeld von sich aus keinen
+  const qClear = $('qClear');
+  q.addEventListener('input', () => { qClear.hidden = !q.value; });
+  qClear.onpointerdown = (e) => e.preventDefault();   // Tastatur bleibt offen
+  qClear.onclick = () => { q.value = ''; q.dispatchEvent(new Event('input')); q.focus(); };
+  // iPhone/iPad: bei offener Tastatur die App auf den sichtbaren Bereich verkleinern, sonst schiebt der
+  // Browser beim Tippen die ganze Seite nach oben und das Suchfeld verschwindet
+  const vv = window.visualViewport;
+  if (vv) {
+    const fit = () => {
+      const st = document.documentElement.style;
+      if (Math.abs(vv.scale - 1) > 0.01) return st.removeProperty('--app-h');   // hineingezoomt: nichts ändern
+      st.setProperty('--app-h', Math.round(vv.height) + 'px');
+      if (document.activeElement === q && (vv.offsetTop > 0 || scrollY > 0)) scrollTo(0, 0);
+    };
+    vv.addEventListener('resize', fit);
+    vv.addEventListener('scroll', fit);
+    q.addEventListener('focus', () => setTimeout(fit, 350));
+  }
   initSearchHints(q);
   addEventListener('popstate', (e) => {
     if (!$('detail').hidden && !e.state?.nmDetail) hideDetail();
@@ -208,6 +227,7 @@ function setView(v) {
   // neue Ansicht (Kategorie, Mappe, Ordner …): Suchtext und Filter zurücksetzen
   S.q = '';
   $('q').value = '';
+  $('qClear').hidden = true;
   resetFilters();
   const p = new URLSearchParams({ v: v.type });
   if (v.id) p.set('id', v.id);
@@ -275,6 +295,8 @@ function listNavItems(lists, off) {
     } }, h('span', { class: 'ic' }, open ? '📂' : '📁'), h('span', { class: 'lbl' }, g), h('span', { class: 'n' }, inG.length)));
     if (open) {
       out.push(...inG.map((l) => item(l, true)));
+      out.push(h('button', { class: 'nav-i sub off', title: 'Alle Mappen dieser Sammelmappe mit einem Link freigeben', onclick: () => shareDialog(null, null, null, g) },
+        h('span', { class: 'ic' }, '🔗'), h('span', { class: 'lbl' }, 'Sammelmappe freigeben')));
       out.push(h('button', { class: 'nav-i sub off', onclick: () => renameGroupDialog(g) },
         h('span', { class: 'ic' }, '✎'), h('span', { class: 'lbl' }, 'Sammelmappe umbenennen')));
     }
@@ -382,7 +404,7 @@ async function renderTree() {
       const open = S.open.has(f.path);
       const on = S.view.type === 'folder' && S.view.id === f.path;
       const label = depth === 0 ? (S.info.sources.find((s) => s.key === f.src)?.label || f.name) : f.name;
-      out.push(h('div', { class: 'nav-i' + (on ? ' on' : ''), style: `padding-left:${6 + depth * 14}px`, role: 'button' },
+      const el = h('div', { class: 'nav-i' + (on ? ' on' : ''), style: `padding-left:${6 + depth * 14}px`, role: 'button' },
         h('span', {
           class: 'tw', onclick: (e) => {
             e.stopPropagation();
@@ -401,7 +423,9 @@ async function renderTree() {
           if (hasKids) { S.open.add(f.path); localStorage.setItem('nm.open', JSON.stringify([...S.open])); }
           setView({ type: 'folder', id: f.path });
         } }, label, f.private === 1 ? h('span', { class: 'lock', title: 'Privat – nur für dich' }, ' 🔒') : null),
-        h('span', { class: 'n' }, f.n)));
+        h('span', { class: 'n' }, f.n));
+      dropTarget(el, f.path);
+      out.push(el);
       if (hasKids && open) walk(f.path, depth + 1);
     }
   };
@@ -432,6 +456,12 @@ function searchParams() {
   if (v.type === 'hidden') params.special = 'hidden';
   return params;
 }
+
+/** Ordner wie im Datei-Explorer: ohne Suchtext nur die Stücke genau dieses Ordners, Unterordner als eigene Zeilen.
+ *  Mit Suchtext wird der Ordner samt Unterordnern durchsucht. */
+const flatFolder = () => S.view.type === 'folder' && !!S.view.id && !S.q;
+const subFolders = () => !flatFolder() ? [] : (S.folders || []).filter((f) => f.parent === S.view.id)
+  .sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
 
 // ---------------------------------------------------------------- Suchvorschläge
 // Unter dem Suchfeld: zuletzt gesuchte Begriffe (im Browser gemerkt) und passende Titel aus den Treffern
@@ -524,6 +554,7 @@ async function refresh(more = false) {
   if (v.type === 'tree') return showTreeView();
   if (v.type === 'offline') return showOffline();
   const params = { ...searchParams(), limit: S.limit };
+  if (flatFolder()) params.deep = '0';
   const seq = (refresh.seq = (refresh.seq || 0) + 1);
   let r;
   try { r = await api('search', params); } catch (e) {
@@ -554,7 +585,7 @@ function viewTitle() {
   if (v.type === 'all') return 'Alle';
   if (v.type === 'stars') return 'Favoriten';
   if (v.type === 'recent') return 'Zuletzt geöffnet';
-  if (v.type === 'uploads') return 'Neu hochgeladen (30 Tage)';
+  if (v.type === 'uploads') return 'Neu hochgeladen (3 Tage)';
   if (v.type === 'hidden') return 'Ausgeblendet (nur online)';
   if (v.type === 'src') return S.info.sources.find((s) => s.key === v.id)?.label || v.id;
   if (v.type === 'folder') return v.id.split('/').slice(1).join(' › ') || (S.info.sources.find((s) => s.key === v.id)?.label ?? v.id);
@@ -578,7 +609,8 @@ function renderHead() {
   if (!vt.hidden) vt.append(h('button', { class: 'btn primary to-all', title: 'Einschränkung beenden – alle Stücke zeigen (Filter bleiben)', onclick: () => setView({ type: 'all' }) }, '♫ Alle'));
   renderFolderBar();
   const n = S.view.type === 'list' ? filteredListItems().length : S.total;
-  $('count').textContent = n === 1 ? '1 Eintrag' : `${n} Einträge`;
+  const nSub = subFolders().length;
+  $('count').textContent = (nSub ? `${nSub} Ordner · ` : '') + (n === 1 ? '1 Eintrag' : `${n} Einträge`);
   const acts = [];
   const items = currentItems();
   if (S.view.type === 'list') {
@@ -593,7 +625,7 @@ function renderHead() {
         if (!S.ordering && (S.q || S.f.dance.size || S.f.tag.size)) return toast('Zum Sortieren erst Suche/Filter leeren');
         S.ordering = !S.ordering; renderList();
       } }, S.ordering ? '✓ Reihenfolge fertig' : '↕ Reihenfolge'),
-      h('button', { class: 'btn sm', title: 'Mitspieler wählen ihr Instrument und sehen ihre Stimme', onclick: () => shareDialog(null, L) }, '🔗 Für Mitspieler freigeben'),
+      h('button', { class: 'btn sm', title: 'Mitspieler sehen die Mappe über einen Link – ohne Konto', onclick: () => shareDialog(null, L) }, '🔗 Für Mitspieler freigeben'),
       !S.info.can_upload ? null : h('button', { class: 'btn sm', title: 'Noten hochladen und gleich in diese Mappe legen', onclick: () => startUpload([], { listId: L.id }) }, '⬆ Hochladen'),
       h('button', { class: 'btn sm', title: 'Stück ohne Noten als Hinweis eintragen (z. B. auswendig gespielt)', onclick: () => textItemDialog(null, L) }, '📝 Ohne Noten'),
       h('button', { class: 'btn sm', onclick: () => listMenu(L) }, '⋯'),
@@ -601,10 +633,12 @@ function renderHead() {
   } else if (S.view.type === 'offline') {
     // Verwaltung steht in der Liste selbst
   } else if (S.view.type !== 'shares' && S.view.type !== 'tree') {
-    if (canOffline() && !S.offlineResult && S.total && S.view.type !== 'hidden') {
+    const flat = flatFolder();   // Ordner: offline immer samt Unterordnern
+    if (canOffline() && !S.offlineResult && (S.total || nSub) && S.view.type !== 'hidden') {
       const key = viewPackKey();
-      acts.push(h('button', { class: 'btn sm quiet', title: 'Alles, was diese Ansicht zeigt (samt Filter und Suche), auf diesem Gerät speichern – geht dann auch ohne Internet',
-        onclick: () => savePack({ key, type: 'view', name: viewPackName(), params: searchParams() }) }, findPack(key) ? '⬇ Offline aktualisieren' : `⬇ Offline speichern (${S.total})`));
+      acts.push(h('button', { class: 'btn sm quiet', title: flat ? 'Diesen Ordner samt Unterordnern auf diesem Gerät speichern – geht dann auch ohne Internet'
+        : 'Alles, was diese Ansicht zeigt (samt Filter und Suche), auf diesem Gerät speichern – geht dann auch ohne Internet',
+        onclick: () => savePack({ key, type: 'view', name: viewPackName(), params: searchParams() }) }, findPack(key) ? '⬇ Offline aktualisieren' : flat ? '⬇ Offline speichern' : `⬇ Offline speichern (${S.total})`));
     }
     acts.push(h('button', { class: 'btn sm' + (S.picking ? ' primary' : ' quiet'), onclick: () => { S.picking = !S.picking; S.picked.clear(); renderHead(); renderRows(); } },
       S.picking ? `✓ ${S.picked.size} ausgewählt` : '☐ Auswählen'));
@@ -618,14 +652,15 @@ function renderHead() {
       } }, all ? '☐ Keine' : '☑ Alle'));
     }
     if (S.picking && S.picked.size) acts.push(h('button', { class: 'btn sm primary', onclick: () => addToListDialog([...S.picked]) }, '+ Zur Mappe'));
-    const delUids = items.filter((i) => S.picked.has(i.uid) && i.can_delete).map((i) => i.uid);
+    const fsUids = S.view.type === 'hidden' ? [] : items.filter((i) => S.picked.has(i.uid) && canFs(i)).map((i) => i.uid);
+    if (S.picking && fsUids.length) acts.push(h('button', { class: 'btn sm', title: 'Ausgewählte Stücke in einen anderen Ordner legen (am PC auch: auf einen Ordner ziehen)', onclick: () => moveDialog(fsUids) }, `→ Verschieben (${fsUids.length})`));
     if (S.picking && S.picked.size) acts.push(h('button', { class: 'btn sm', title: 'Komponist, Quelle und Rechte für alle ausgewählten Stücke setzen', onclick: () => bulkInfoDialog([...S.picked]) }, `✎ Angaben (${S.picked.size})`));
     if (S.picking && S.picked.size && S.info.owner) {
       const back = S.view.type === 'hidden';
       acts.push(h('button', { class: 'btn sm', title: back ? 'Wieder in der App zeigen' : 'Nur in der App ausblenden – die Originale am PC bleiben',
         onclick: () => hideItems([...S.picked], !back) }, `${back ? '👁 Wieder zeigen' : '🙈 Ausblenden'} (${S.picked.size})`));
     }
-    if (S.picking && delUids.length) acts.push(h('button', { class: 'btn sm danger', title: 'Ausgewählte hochgeladene Dateien löschen', onclick: () => deleteUploads(delUids) }, `🗑 Löschen (${delUids.length})`));
+    if (S.picking && fsUids.length) acts.push(h('button', { class: 'btn sm danger', title: 'Ausgewählte Stücke löschen', onclick: () => deleteItems(fsUids) }, `🗑 Löschen (${fsUids.length})`));
     if (!S.picking && items.length && S.view.type !== 'recent')
       acts.push(h('button', { class: 'btn sm quiet', title: 'Alle angezeigten Einträge in eine Mappe übernehmen', onclick: () => addToListDialog(items.map((i) => i.uid)) }, '+ Alle zur Mappe'));
   }
@@ -664,22 +699,196 @@ function renderFolderBar() {
   parts.forEach((name, i) => {
     const path = parts.slice(0, i + 1).join('/');
     const last = i === parts.length - 1;
-    crumbs.push(h('span', { class: 'csep' }, '›'),
-      h('button', { class: 'crumb' + (last ? ' on' : ''), disabled: last, onclick: () => setView({ type: 'folder', id: path }) }, i === 0 ? srcLabel : name));
+    const cb = h('button', { class: 'crumb' + (last ? ' on' : ''), disabled: last, onclick: () => setView({ type: 'folder', id: path }) }, i === 0 ? srcLabel : name);
+    if (!last) dropTarget(cb, path);
+    crumbs.push(h('span', { class: 'csep' }, '›'), cb);
   });
+  const me = (S.folders || []).find((f) => f.path === v.id);
+  const sub = parts.length > 1;   // Hauptordner (Kategorien) bleiben fest
+  const empty = me && me.n === 0 && !(S.folders || []).some((f) => f.parent === v.id);
+  const pend = S.info.fs_pending;
   const up = parts.length > 1 ? { type: 'folder', id: parts.slice(0, -1).join('/') } : { type: 'all' };
-  const subs = (S.folders || []).filter((f) => f.parent === v.id).sort((a, b) => a.name.localeCompare(b.name, 'de'));
   bar.replaceChildren(...[
     h('div', { class: 'crumbs' }, h('button', { class: 'btn sm', title: 'Eine Ebene höher', onclick: () => setView(up) }, '⬆ Ebene höher'), ...crumbs),
     h('div', { class: 'crumbs' },
       S.info.can_upload ? h('button', { class: 'btn sm', title: 'Noten in diesen Ordner hochladen', onclick: () => startUpload([], { folder: v.id }) }, '⤒ Hier hochladen') : null,
       S.info.can_upload ? h('button', { class: 'btn sm', title: 'Neuen Unterordner anlegen', onclick: () => newSubfolder(v.id) }, '+ Unterordner') : null,
       h('button', { class: 'btn sm', title: 'Diesen Ordner samt Unterordnern per Link freigeben', onclick: () => shareDialog(null, null, v.id) }, '🔗 Freigeben'),
-      folderPrivateBtn(v.id)),
-    subs.length ? h('div', { class: 'subfolders' }, h('span', { class: 'muted' }, 'Unterordner:'),
-      ...subs.map((f) => h('button', { class: 'chip', onclick: () => setView({ type: 'folder', id: f.path }) }, '📁 ' + f.name, h('small', {}, f.n)))) : null,
+      S.info.owner && sub ? h('button', { class: 'btn sm', title: 'Diesem Ordner einen anderen Namen geben', onclick: () => renameFolder(v.id) }, '✎ Umbenennen') : null,
+      S.info.owner && sub ? h('button', { class: 'btn sm', title: 'Diesen Ordner samt Inhalt in einen anderen Ordner legen', onclick: () => moveFolder(v.id) }, '→ Verschieben') : null,
+      S.info.can_upload && sub && empty ? h('button', { class: 'btn sm danger', title: 'Diesen leeren Ordner löschen', onclick: () => deleteFolder(v.id) }, '🗑 Ordner löschen') : null,
+      folderPrivateBtn(v.id),
+      pend ? h('span', { class: 'hint', title: 'In der App gilt alles schon. Die Dateien in deiner Sammlung am PC werden beim nächsten „Alles aktualisieren“ genauso verschoben, umbenannt bzw. in den Ordner „_Papierkorb“ gelegt.' },
+        `⏳ ${pend === 1 ? '1 Änderung wartet' : pend + ' Änderungen warten'} auf „Alles aktualisieren“ am PC`) : null),
   ].filter(Boolean));
-  if (!S.folders) api('folders').then((r) => { S.folders = r; if (S.view === v) renderFolderBar(); }).catch(() => {});
+  // Unterordner stehen als Zeilen über den Stücken (renderRows)
+  if (!S.folders) api('folders').then((r) => { S.folders = r; if (S.view === v) { renderHead(); renderRows(); } }).catch(() => {});
+}
+
+// --------------------------------------------------------------- Ordnen wie im Datei-Explorer
+// Stücke verschieben/löschen, Ordner umbenennen/verschieben/löschen. Hochgeladenes ändert sich sofort wirklich;
+// bei Stücken aus der Sammlung am PC gilt es in der App sofort, der PC zieht bei „Alles aktualisieren“ nach.
+const srcLabel = (k) => S.info.sources.find((s) => s.key === k)?.label || k;
+const folderLabel = (path) => path.split('/').map((x, i) => (i ? x : srcLabel(x))).join(' › ');
+const parentOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+/** darf verschoben/gelöscht werden: ganze Dateien (keine Stücke aus Heften) – der Besitzer alles, sonst nur eigene Uploads */
+const canFs = (it) => !String(it.uid).includes('#') && !it.missing && !it.textonly && (S.info.owner || it.can_delete);
+const pcNote = (pc) => (pc ? ' – am PC zieht „Alles aktualisieren“ nach' : '');
+
+async function afterFs() {
+  S.picking = false;
+  S.picked.clear();
+  try { S.folders = await api('folders'); } catch { S.folders = null; }
+  await loadInfo();
+  S.view.type === 'list' ? showList() : refresh();
+}
+
+/** Ordner auswählen (Baum mit Suchfeld); exclude = dieser Ordner samt Unterordnern steht nicht zur Wahl */
+async function pickFolder(title, { exclude = null } = {}) {
+  if (!S.folders) S.folders = await api('folders');
+  return dialog((done) => {
+    const byParent = {};
+    for (const f of S.folders) (byParent[f.parent] ||= []).push(f);
+    const list = h('div', { class: 'folder-pick' });
+    const flt = h('input', { type: 'search', placeholder: 'Ordner suchen …', oninput: () => draw() });
+    const draw = () => {
+      const q = foldText(flt.value.trim());
+      const out = [];
+      const walk = (parent, depth) => {
+        for (const f of byParent[parent] || []) {
+          if (exclude && (f.path === exclude || f.path.startsWith(exclude + '/'))) continue;
+          const label = depth === 0 ? srcLabel(f.src) || f.name : f.name;
+          if (!q || foldText(label).includes(q)) {
+            out.push(h('button', { class: 'fp-i', style: `padding-left:${10 + (q ? 0 : depth * 16)}px`, title: folderLabel(f.path), onclick: () => done(f.path) },
+              '📁 ' + label, q && depth ? h('small', {}, folderLabel(parentOf(f.path))) : null));
+          }
+          walk(f.path, depth + 1);
+        }
+      };
+      walk('', 0);
+      list.replaceChildren(...(out.length ? out : [h('div', { class: 'hint' }, 'Kein Ordner gefunden')]));
+    };
+    draw();
+    return [h('h3', {}, title), flt, list, h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'))];
+  });
+}
+
+async function moveItems(uids, to) {
+  if (!uids.length || !to) return;
+  try {
+    const r = await api('fs_move', {}, { uids, to, from: flatFolder() ? S.view.id : '' });
+    toast((r.n ? `${r.n === 1 ? '1 Stück' : r.n + ' Stücke'} nach „${folderLabel(to).split(' › ').pop()}“ verschoben` : 'Nichts verschoben')
+      + (r.skipped ? ` · ${r.skipped} nicht möglich (Stücke aus Heften oder fremde Dateien)` : '') + pcNote(r.pc), 5000);
+    closeDetail();
+    await afterFs();
+  } catch (e) { toast(e.message, 5000); }
+}
+
+async function moveDialog(uids) {
+  const to = await pickFolder(uids.length === 1 ? 'Stück verschieben nach …' : `${uids.length} Stücke verschieben nach …`);
+  if (to) moveItems(uids, to);
+}
+
+async function deleteItems(uids) {
+  const ups = uids.filter((u) => String(u).startsWith('up/')).length, pc = uids.length - ups;
+  const ok = await dialog((done) => [h('h3', {}, uids.length === 1 ? 'Dieses Stück löschen?' : `${uids.length} Stücke löschen?`),
+    ups ? h('p', {}, `${ups === 1 ? 'Eine hochgeladene Datei wird' : ups + ' hochgeladene Dateien werden'} vom Server gelöscht und aus allen Mappen entfernt. Das lässt sich nicht rückgängig machen.`) : null,
+    pc ? h('p', {}, `${pc === 1 ? 'Ein Stück stammt' : pc + ' Stücke stammen'} aus deiner Sammlung am PC: In der App ${pc === 1 ? 'ist es' : 'sind sie'} sofort weg (bis dahin unter „Ausgeblendet“ wieder holbar). Am PC ${pc === 1 ? 'kommt die Datei' : 'kommen die Dateien'} beim nächsten „Alles aktualisieren“ in den Ordner „_Papierkorb“ – endgültig gelöscht wird dort nichts.`) : null,
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
+      h('button', { class: 'btn primary danger', onclick: () => done(true) }, 'Löschen'))].filter(Boolean));
+  if (!ok) return;
+  try {
+    const r = await api('fs_delete', {}, { uids, from: flatFolder() ? S.view.id : '' });
+    toast(`${r.n} gelöscht` + (r.skipped ? ` · ${r.skipped} nicht möglich` : '') + pcNote(r.pc), 5000);
+    closeDetail();
+    await afterFs();
+  } catch (e) { toast(e.message, 5000); }
+}
+
+async function dirOp(path, to) {
+  try {
+    const r = await api('fs_dir', {}, { path, to });
+    toast('Ordner geändert' + pcNote(r.pc), 4000);
+    const v = S.view;
+    if (v.type === 'folder' && v.id && (v.id === path || v.id.startsWith(path + '/'))) {
+      // offene Ansicht geht mit dem Ordner mit
+      try { S.folders = await api('folders'); } catch { S.folders = null; }
+      await loadInfo();
+      setView({ type: 'folder', id: r.path + v.id.slice(path.length) });
+    } else await afterFs();
+  } catch (e) { toast(e.message, 5000); }
+}
+
+async function renameFolder(path) {
+  const cur = path.split('/').pop();
+  const name = await dialog((done) => {
+    const inp = h('input', { type: 'text', value: cur, onkeydown: (e) => e.key === 'Enter' && done(inp.value) });
+    setTimeout(() => { inp.focus(); inp.select(); }, 50);
+    return [h('h3', {}, `Ordner „${cur}“ umbenennen`), inp,
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: () => done(inp.value) }, 'Umbenennen'))];
+  });
+  const clean = (name || '').replace(/[\/\\]+/g, ' ').trim();
+  if (!clean || clean === cur) return;
+  await dirOp(path, parentOf(path) + '/' + clean);
+}
+
+async function moveFolder(path, to = null) {
+  const name = path.split('/').pop();
+  to ??= await pickFolder(`Ordner „${name}“ verschieben nach …`, { exclude: path });
+  if (!to || to === parentOf(path)) return;
+  await dirOp(path, to + '/' + name);
+}
+
+async function deleteFolder(path) {
+  try {
+    await api('vfolder_delete', {}, { path });
+    toast('Ordner gelöscht');
+    try { S.folders = await api('folders'); } catch { S.folders = null; }
+    await loadInfo();
+    const up = parentOf(path);
+    setView(up ? { type: 'folder', id: up } : { type: 'all' });
+  } catch (e) { toast(e.message, 5000); }
+}
+
+// Ziehen mit der Maus: Stücke (auch mehrere ausgewählte) und Ordner auf einen Ordner ziehen
+function dragSource(el, what) {
+  el.setAttribute('draggable', 'true');
+  el.addEventListener('dragstart', (e) => {
+    S.drag = what();
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', '');
+    el.classList.add('dragging');
+  });
+  el.addEventListener('dragend', () => {
+    S.drag = null;
+    el.classList.remove('dragging');
+    document.querySelectorAll('.drop').forEach((x) => x.classList.remove('drop'));
+  });
+}
+function dropTarget(el, path) {
+  const ok = () => {
+    const d = S.drag;
+    if (!d) return false;
+    if (d.dir) return path !== d.dir && !path.startsWith(d.dir + '/') && parentOf(d.dir) !== path;
+    return !(flatFolder() && S.view.id === path);
+  };
+  el.addEventListener('dragover', (e) => { if (!ok()) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; el.classList.add('drop'); });
+  el.addEventListener('dragleave', (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove('drop'); });
+  el.addEventListener('drop', (e) => {
+    if (!ok()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    el.classList.remove('drop');
+    const d = S.drag;
+    S.drag = null;
+    if (!d.dir) return moveItems(d.uids, path);
+    // ganzer Ordner: lieber nachfragen (ein Ordner ist schnell versehentlich gezogen)
+    dialog((done) => [h('h3', {}, `Ordner „${d.dir.split('/').pop()}“ verschieben?`),
+      h('p', {}, `Der Ordner kommt samt Inhalt nach „${folderLabel(path)}“.`),
+      h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: () => done(true) }, 'Verschieben'))]).then((ok) => ok && moveFolder(d.dir, path));
+  });
 }
 
 async function newSubfolder(parent) {
@@ -772,6 +981,10 @@ function rowNode(it, i, list) {
     },
     ondblclick: () => !it.missing && openViewer(list || S.items, i),
   });
+  // in einen Ordner ziehen (links im Baum, Ordnerzeile oder Pfad oben); ausgewählte gehen gemeinsam mit
+  if (!inList && canFs(it) && !['hidden', 'offline'].includes(S.view.type)) {
+    dragSource(row, () => ({ uids: S.picking && S.picked.has(it.uid) ? S.items.filter((i) => S.picked.has(i.uid) && canFs(i)).map((i) => i.uid) : [it.uid] }));
+  }
   if (inList) {
     // Reihenfolge (Spielfolge): Nummer, ziehen ⋮⋮ oder im Modus „Reihenfolge“ mit ▲ ▼
     const pos = S.listData ? S.listData.items.indexOf(it) : -1;
@@ -859,6 +1072,19 @@ function rowNode(it, i, list) {
 function renderRows() {
   const res = $('results');
   const items = S.items;
+  // Ordneransicht: zuerst die Unterordner (antippen = eine Ebene tiefer), darunter die Stücke dieses Ordners
+  const dirs = subFolders().map((f) => {
+    const el = h('div', { class: 'row folder-row', title: 'Ordner öffnen', onclick: () => setView({ type: 'folder', id: f.path }) },
+      h('div', { class: 'thumb' }, '📁'),
+      h('div', { class: 'r-main' },
+        h('div', { class: 'r-title' }, f.name, f.private === 1 ? ' 🔒' : '')),
+      h('span', { class: 'fn' }, f.n === 1 ? '1 Eintrag' : `${f.n} Einträge`),
+      h('span', { class: 'go' }, '›'));
+    dropTarget(el, f.path);
+    if (S.info.owner) dragSource(el, () => ({ dir: f.path }));
+    return el;
+  });
+  if (!items.length && dirs.length) return res.replaceChildren(...dirs);
   if (!items.length) {
     const active = [...S.f.src].map((k) => S.info.sources.find((s) => s.key === k)?.label || k).concat([...S.f.dance], [...S.f.tag]);
     return res.replaceChildren(h('div', { class: 'empty' },
@@ -869,7 +1095,7 @@ function renderRows() {
   const rows = items.map((it, i) => rowNode(it, i, null));
   if (S.total > items.length) rows.push(h('button', { class: 'btn more', onclick: () => { S.limit += 400; refresh(true); } }, `Weitere ${S.total - items.length} laden`));
   if (S.offlineResult) rows.unshift(h('div', { class: 'off-note' }, '📴 Kein Internet – du siehst nur, was offline gespeichert ist.'));
-  res.replaceChildren(...rows);
+  res.replaceChildren(...dirs, ...rows);
 }
 
 // --------------------------------------------------------------- Listen
@@ -1263,6 +1489,21 @@ async function openDetail(it) {
     h('div', { class: 'd-actions' },
       f.url ? h('button', { class: 'btn primary', onclick: open }, '▶ Öffnen') : h('span', { class: 'badge' }, 'Nicht auf diesem Server'),
       h('button', { class: 'btn', onclick: () => addFromDetail([f.uid]) }, '+ Zur Mappe'),
+      f.offline || f.missing ? null : h('button', { class: 'btn', title: f.star ? 'Favorit – entfernen' : 'Zu den Favoriten', onclick: async (e) => {
+        const b = e.currentTarget;
+        f.star = !f.star;
+        await api('star', {}, { uid: f.uid, h: f.key || f.sha1, on: f.star });
+        b.textContent = f.star ? '♥ Favorit' : '♡ Favorit';
+        b.title = f.star ? 'Favorit – entfernen' : 'Zu den Favoriten';
+        toast(f.star ? '♥ Zu den Favoriten' : 'Aus den Favoriten entfernt');
+        // Herz in der Trefferliste mitziehen (in einer Mappe gehört das Herz dort zum Mappen-Eintrag)
+        if (S.view.type !== 'list') {
+          it.star = f.star;
+          const hb = [...document.querySelectorAll('.row')].find((r) => r.dataset.uid === it.uid)?.querySelector('.star-btn.fav');
+          if (hb) { hb.classList.toggle('on', f.star); hb.textContent = f.star ? '♥' : '♡'; }
+        }
+        loadInfo();
+      } }, f.star ? '♥ Favorit' : '♡ Favorit'),
       f.url ? h('button', { class: 'btn', onclick: () => shareDialog(f) }, '⤴ Senden / Teilen') : null,
       f.url ? h('a', { class: 'btn', href: f.url + '&dl=1', download: f.name }, '⬇ Laden') : null,
       f.url && canOffline() ? (findPack('file:' + f.uid)
@@ -1286,7 +1527,9 @@ async function openDetail(it) {
           toast(f.private ? 'Wieder für alle sichtbar' : '🔒 Jetzt privat');
           refresh(); openDetail(it);
         } }, f.private ? '🔓 Für alle sichtbar machen' : '🔒 Privat') : null,
+      canFs(f) && !f.hidden ? h('button', { class: 'btn', title: 'In einen anderen Ordner legen', onclick: () => moveDialog([f.uid]) }, '→ Verschieben') : null,
       f.can_delete ? h('button', { class: 'btn danger', title: 'Hochgeladene Datei vom Server löschen', onclick: () => deleteUpload(f) }, '🗑 Datei löschen') : null,
+      S.info.owner && !f.upload && canFs(f) && !f.hidden ? h('button', { class: 'btn danger', title: 'In der App sofort weg; am PC kommt die Datei in den Ordner „_Papierkorb“', onclick: () => deleteItems([f.uid]) }, '🗑 Löschen') : null,
       S.info.owner && !f.upload ? h('button', { class: 'btn', title: f.hidden ? 'Wieder in der App zeigen' : 'Nur in der App ausblenden – das Original am PC bleibt',
         onclick: () => hideItems([f.uid], !f.hidden) }, f.hidden ? '👁 Wieder zeigen' : '🙈 Ausblenden') : null),
     // gleich unter den Knöpfen: in welchen eigenen Mappen das Stück schon liegt
@@ -1494,12 +1737,12 @@ async function editDialog(f, { quiet = false } = {}) {
 }
 
 // --------------------------------------------------------------- Teilen
-async function shareDialog(file, list = null, folder = null) {
+async function shareDialog(file, list = null, folder = null, group = null) {
   const canFile = file && navigator.canShare;
   const folderName = folder ? folder.split('/').map((x, i) => i ? x : (S.info.sources.find((s) => s.key === x)?.label || x)).join(' › ') : '';
   const noteInp = h('input', { type: 'text', maxlength: 200, placeholder: 'Bemerkung, z. B. „für Franz“ (nur für dich sichtbar)' });
   const act = await dialog((done) => [
-    h('h3', {}, folder ? `Ordner „${folderName}“ freigeben` : list ? `Mappe „${list.name}“ für Mitspieler freigeben` : `„${file.title}“ senden`),
+    h('h3', {}, group ? `Sammelmappe „${group}“ für Mitspieler freigeben` : folder ? `Ordner „${folderName}“ freigeben` : list ? `Mappe „${list.name}“ für Mitspieler freigeben` : `„${file.title}“ senden`),
     noteInp,
     h('div', { class: 'pick' },
       canFile ? h('button', { class: 'btn primary', onclick: () => done('file') }, '📎 Datei direkt senden (WhatsApp, Mail …)') : null,
@@ -1508,10 +1751,12 @@ async function shareDialog(file, list = null, folder = null) {
       h('button', { class: 'btn', onclick: () => done(7) }, '🔗 Link erstellen – 7 Tage gültig'),
       h('button', { class: 'btn', onclick: () => done(30) }, '🔗 Link erstellen – 30 Tage gültig'),
       h('button', { class: 'btn', onclick: () => done(0) }, '🔗 Link erstellen – unbegrenzt')),
-    h('p', { style: 'font-size:12px;color:var(--muted)' }, folder
+    h('p', { style: 'font-size:12px;color:var(--muted)' }, group
+      ? 'Wer den Link hat, wählt eine Mappe dieser Sammelmappe und sieht die Stücke in deiner Reihenfolge – ohne Konto, auch Mappen, die später dazukommen. Bitte nur für die eigene Gruppe (Urheberrecht).'
+      : folder
       ? 'Wer den Link hat, sieht alle Dateien dieses Ordners samt Unterordnern ohne Anmeldung – auch was später dazukommt. Bitte nur für die eigene Gruppe (Urheberrecht).'
       : list
-      ?'Mitspieler öffnen den Link (z. B. per WhatsApp), wählen einmal ihr Instrument und sehen die Mappe mit ihrer Stimme – ohne Konto. Bitte nur für die eigene Gruppe (Urheberrecht).'
+      ?'Mitspieler öffnen den Link (z. B. per WhatsApp), sehen die Mappe in deiner Reihenfolge und können darin suchen – ohne Konto. Bitte nur für die eigene Gruppe (Urheberrecht).'
       : 'Wer den Link hat, kann diese Datei ohne Anmeldung ansehen und laden.'),
     h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen')),
   ]);
@@ -1528,11 +1773,11 @@ async function shareDialog(file, list = null, folder = null) {
   const note = noteInp.value.trim();
   let r;
   try {
-    r = await api('share_create', {}, folder ? { kind: 'folder', ref: folder, days: act, note }
+    r = await api('share_create', {}, group ? { kind: 'group', ref: group, days: act, note } : folder ? { kind: 'folder', ref: folder, days: act, note }
       : list ? { kind: 'list', ref: String(list.id), days: act, note } : { kind: 'file', ref: file.key || file.sha1, days: act, note });
   } catch (e) { return toast(e.message); }
-  const title = folder ? folderName : list ? list.name : file.title;
-  await linkDialog({ token: r.token, kind: folder ? 'folder' : list ? 'list' : 'file', title, expires: r.expires, recipients: r.recipients || [] }, r.existing);
+  const title = group || (folder ? folderName : list ? list.name : file.title);
+  await linkDialog({ token: r.token, kind: group ? 'group' : folder ? 'folder' : list ? 'list' : 'file', title, expires: r.expires, recipients: r.recipients || [] }, r.existing);
 }
 
 async function showShares() {
@@ -1542,15 +1787,15 @@ async function showShares() {
   let list;
   try { list = await api('shares'); } catch (e) { return showError(e); }
   $('count').textContent = `${list.length} Links`;
-  if (!list.length) return $('results').replaceChildren(h('div', { class: 'empty' }, 'Noch keine Freigabe-Links. Über „Senden / Teilen“ bei einem Stück oder „Für Mitspieler freigeben“ bei einer Mappe erstellen.'));
+  if (!list.length) return $('results').replaceChildren(h('div', { class: 'empty' }, 'Noch keine Freigabe-Links. Über „Senden / Teilen“ bei einem Stück oder „Für Mitspieler freigeben“ bei einer Mappe erstellen. Eine ganze Sammelmappe: links aufklappen, „Sammelmappe freigeben“.'));
   $('results').replaceChildren(...list.map((s) => {
     const url = new URL('share.html?t=' + s.token, location.href).href;
     const expired = s.expires && new Date(s.expires.replace(' ', 'T') + 'Z') < new Date();
     return h('div', { class: 'row', style: 'cursor:default' },
-      h('div', { class: 'thumb' }, s.kind === 'list' ? '☰' : s.kind === 'folder' ? '📁' : '♫'),
+      h('div', { class: 'thumb' }, s.kind === 'list' ? '☰' : s.kind === 'group' ? '📂' : s.kind === 'folder' ? '📁' : '♫'),
       h('div', { class: 'r-main' },
         h('div', { class: 'r-title' }, s.title, s.note ? h('span', { class: 'muted', style: 'font-weight:normal' }, ' – ' + s.note) : null),
-        h('div', { class: 'r-sub' }, h('span', { class: 'badge' }, s.kind === 'list' ? 'Mappe' : s.kind === 'folder' ? 'Ordner' : 'Datei'),
+        h('div', { class: 'r-sub' }, h('span', { class: 'badge' }, s.kind === 'list' ? 'Mappe' : s.kind === 'group' ? 'Sammelmappe' : s.kind === 'folder' ? 'Ordner' : 'Datei'),
           h('span', {}, expired ? 'abgelaufen' : s.expires ? 'gültig bis ' + s.expires.slice(0, 10) : 'unbegrenzt'),
           h('span', {}, `${s.hits}× geöffnet`),
           s.recipients?.length ? h('span', { title: s.recipients.map((r) => r.n ? `${r.n} <${r.e}>` : r.e).join('\n') },
@@ -1585,11 +1830,11 @@ const shareUrl = (token) => new URL('share.html?t=' + token, location.href).href
 const fmtShareDate = (x) => new Date(x.replace(' ', 'T') + 'Z').toLocaleDateString('de-AT');
 
 function shareMailText(s, url) {
-  const what = s.kind === 'list' ? `die Mappe „${s.title}“` : s.kind === 'folder' ? `der Ordner „${s.title}“` : `„${s.title}“`;
+  const what = s.kind === 'list' ? `die Mappe „${s.title}“` : s.kind === 'group' ? `die Sammelmappe „${s.title}“` : s.kind === 'folder' ? `der Ordner „${s.title}“` : `„${s.title}“`;
   return [
     'Servus,', '',
     `hier ist ${what} aus meiner Notenmappe:`, url, '',
-    s.kind === 'list' ? 'Beim ersten Öffnen wählst du dein Instrument, dann siehst du jedes Stück mit deiner Stimme.' : null,
+    s.kind === 'list' || s.kind === 'group' ? 'Beim ersten Öffnen wählst du dein Instrument, dann siehst du jedes Stück mit deiner Stimme.' : null,
     'Du brauchst dafür kein Konto und musst nichts installieren.',
     s.expires ? `Der Link ist gültig bis ${fmtShareDate(s.expires)}.` : null,
     '', 'Viele Grüße',
@@ -1893,25 +2138,6 @@ async function textItemDialog(it, L = S.listData?.list) {
   await loadInfo();
   if (S.view.type === 'list') showList();
   return r.remove ? null : r;
-}
-
-/** mehrere hochgeladene Dateien löschen (Originale aus der Sammlung lassen sich nicht löschen) */
-async function deleteUploads(uids) {
-  const other = S.picked.size - uids.length;
-  const ok = await dialog((done) => [h('h3', {}, `${uids.length} hochgeladene ${uids.length === 1 ? 'Datei' : 'Dateien'} löschen?`),
-    h('p', {}, 'Die Dateien werden vom Server gelöscht und aus allen Mappen entfernt. Das lässt sich nicht rückgängig machen.'),
-    other ? h('p', { class: 'hint' }, `${other} weitere ausgewählte ${other === 1 ? 'Datei stammt' : 'Dateien stammen'} aus deiner Sammlung am PC und ${other === 1 ? 'bleibt' : 'bleiben'} erhalten.`) : null,
-    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
-      h('button', { class: 'btn primary danger', onclick: () => done(true) }, 'Löschen'))].filter(Boolean));
-  if (!ok) return;
-  let n = 0;
-  for (const uid of uids) {
-    try { await api('upload_delete', {}, { uid }); n++; S.picked.delete(uid); } catch (e) { toast(e.message); }
-  }
-  toast(`${n} gelöscht`);
-  S.folders = null;
-  await loadInfo();
-  refresh();
 }
 
 // --------------------------------------------------------------- Hefte: Stück auf der sichtbaren Seite

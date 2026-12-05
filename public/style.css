@@ -22,7 +22,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 [hidden] { display: none !important; }
 
-#app { display: grid; grid-template-columns: var(--side-w) 1fr auto; height: 100dvh; }
+#app { display: grid; grid-template-columns: var(--side-w) 1fr auto; height: var(--app-h, 100dvh); }
 
 /* ---------- Seitenleiste */
 #side { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
@@ -54,6 +54,9 @@ button { cursor: pointer; }
 #top { display: flex; gap: 8px; align-items: center; padding: 12px 20px 8px; }
 .search { flex: 1; display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; overflow: hidden; box-shadow: var(--shadow); }
 .search input { flex: 1; border: 0; background: none; padding: 10px 16px; outline: none; min-width: 0; font-size: 16px; }
+.search input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.search .q-clear { flex: none; border: 0; background: none; color: var(--muted); font-size: 16px; padding: 0 14px; cursor: pointer; }
+.search .q-clear[hidden] { display: none; }
 .search select { border: 0; border-left: 1px solid var(--line); background: none; padding: 0 12px; color: var(--muted); outline: none; }
 #viewHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 20px 2px; flex-wrap: wrap; }
 .vh-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
@@ -286,8 +289,19 @@ body.dropping::after { content: 'Loslassen zum Hochladen'; position: fixed; inse
 #folderBar .crumb { border: 0; background: none; color: var(--accent, #2f6b4f); padding: 4px 4px; cursor: pointer; font: inherit; }
 #folderBar .crumb.on { color: inherit; font-weight: 600; cursor: default; }
 #folderBar .csep { opacity: .5; }
-#folderBar .subfolders { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding-bottom: 2px; }
-#folderBar .subfolders .muted { color: var(--muted); font-size: 13px; white-space: nowrap; }
+/* Ordnen: Ablegeziel beim Ziehen, Ordnerauswahl */
+.drop { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--sel) !important; }
+.folder-pick { max-height: min(50vh, 420px); overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; display: flex; flex-direction: column; }
+.folder-pick .fp-i { border: 0; background: none; text-align: left; padding: 7px 10px; font: inherit; color: inherit; cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+.folder-pick .fp-i:hover { background: var(--hover); }
+.folder-pick .fp-i small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-pick .hint { padding: 10px; }
+/* Unterordner als Zeilen über den Stücken */
+.folder-row { padding-top: 3px; padding-bottom: 3px; margin-bottom: 4px; }
+.folder-row .thumb { height: 32px; font-size: 22px; background: none; border: 0; }
+.folder-row .fn { color: var(--muted); font-size: 12.5px; white-space: nowrap; flex: none; }
+.folder-row .r-title { font-weight: 650; }
+.folder-row .go { color: var(--muted); font-size: 22px; padding: 0 8px; flex: none; }
 
 /* Hochladen: Vorgaben für alle, Erklärung */
 .up-help { border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; margin-bottom: 10px; font-size: 13.5px; background: var(--bg); }
@@ -453,7 +467,7 @@ a.nav-i { text-decoration: none; color: inherit; }
 
 /* Suchvorschläge unter dem Suchfeld */
 .search-hints { position: fixed; z-index: 40; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-  box-shadow: var(--shadow); padding: 4px; max-height: 60dvh; overflow: auto; }
+  box-shadow: var(--shadow); padding: 4px; max-height: min(60dvh, calc(var(--app-h, 100dvh) - 70px)); overflow: auto; }
 .search-hints .sh-h { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted);
   text-transform: uppercase; padding: 6px 10px 2px; }
 .search-hints .sh-h .linkish { text-transform: none; font-size: 12px; }

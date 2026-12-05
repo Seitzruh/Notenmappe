@@ -345,6 +345,15 @@ function folder_tree_files(string $folder, string $sharer = ''): array
     return $out;
 }
 
+/** Mappen einer Sammelmappe (eines Benutzers) in der Reihenfolge wie links in der App: [{id, name}] */
+function group_lists(string $grp, string $user): array
+{
+    if ($grp === '') return [];
+    $q = udb()->prepare("select id, name from lists where grp=? and coalesce(user, '')=? order by pos, id");
+    $q->execute([$grp, $user]);
+    return $q->fetchAll();
+}
+
 /** sha1 aller Dateien, die eine Mappen-Freigabe zeigen darf (alle Stimmen der Stücke) */
 function list_share_shas(int $listId): array
 {

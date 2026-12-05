@@ -109,12 +109,13 @@ switch ($a) {
             'can_upload' => user_can('upload'),
             'owner' => is_owner(),
             'hidden_n' => is_owner() ? count(hidden_keys()) : 0,
+            'fs_pending' => is_owner() ? fs_pending() : 0,   // Änderungen an Ordnern/Stücken, die der PC noch nachziehen muss
             'authors' => pinfo_counts('author'),
             'psources' => pinfo_counts('source'),
             'rights' => pinfo_counts('rights'),
             'others_lists' => others_lists(),
             'instruments' => INSTRUMENTS,
-            'uploads' => count(array_filter(upload_rows(), fn($r) => $r['mtime'] >= time() - 30 * 86400)),   // „Neu hochgeladen“
+            'uploads' => count(array_filter(upload_rows(), fn($r) => $r['mtime'] >= time() - NEW_DAYS * 86400)) + fresh_count(),   // „Neu hochgeladen“
             'upload_max' => upload_limit(),          // je Anfrage (größere Dateien gehen in Stücken)
             'upload_total_max' => upload_total_max(), // je Datei insgesamt
             'upload_cats' => $uploadCats,
@@ -181,7 +182,19 @@ switch ($a) {
         foreach (all_folders() as $f) if (($f['path'] === $path || str_starts_with($f['path'], $path . '/')) && $f['n'] > 0)
             json_out(['error' => 'Der Ordner ist nicht leer'], 400);
         $U->prepare('delete from vfolders where path=? or path like ?')->execute([$path, $path . '/%']);
+        // Ordner der Sammlung am PC: dort den leeren Ordner auch entfernen
+        if (str_contains($path, '/') && fs_is_pc_folder($path)) fs_add_op('rmdir', '', '', $path, '', '');
         json_out(['ok' => true]);
+
+    // ----------------------------------------------------------- Ordnen wie im Datei-Explorer (ordnen.php)
+    case 'fs_move':
+        json_out(fs_move((array)$p('uids', []), (string)$p('to', ''), clean_folder((string)$p('from', ''))));
+
+    case 'fs_delete':
+        json_out(fs_delete((array)$p('uids', []), clean_folder((string)$p('from', ''))));
+
+    case 'fs_dir':
+        json_out(fs_dir((string)$p('path', ''), (string)$p('to', '')));
 
     // ----------------------------------------------------------- Suche
     case 'search':
@@ -362,7 +375,11 @@ switch ($a) {
             if (!$f) continue;
             $key = $f['key'] ?? $f['sha1'];
             if ($on) $U->prepare('insert or replace into hidden(key, uid, title, user) values(?,?,?,?)')->execute([$key, $f['uid'], $f['title'], ukey()]);
-            else $U->prepare('delete from hidden where key=?')->execute([$key]);
+            else {
+                $U->prepare('delete from hidden where key=?')->execute([$key]);
+                // war es zum Löschen vorgemerkt: der PC lässt die Datei dann, wo sie ist
+                $U->prepare("delete from fileops where kind='del' and key=?")->execute([$key]);
+            }
             $n++;
         }
         json_out(['ok' => true, 'n' => $n]);
@@ -436,12 +453,7 @@ switch ($a) {
         $f = get_file_by($p('uid'), null);
         if (!$f || $f['src'] !== 'up') json_out(['error' => 'Nur hochgeladene Dateien können gelöscht werden'], 400);
         if (!can_delete_upload($f)) json_out(['error' => 'Löschen darf nur, wer die Datei hochgeladen hat'], 403);
-        if ($path = upload_path($f)) @unlink($path);
-        @unlink(upload_dir() . '/thumbs/' . $f['sha1'] . '.jpg');
-        $U->prepare('delete from uploads where id=?')->execute([$f['upload_id']]);
-        $U->prepare('delete from list_items where uid=?')->execute([$f['uid']]);
-        $U->prepare('delete from overrides where uid=?')->execute([$f['uid']]);
-        $U->prepare('delete from pinfo where uid=?')->execute([$f['uid']]);
+        fs_delete_upload($f);
         json_out(['ok' => true]);
 
     // ----------------------------------------------------------- Listen
@@ -487,6 +499,8 @@ switch ($a) {
         $to = trim((string)$p('to', ''));
         if ($to === '') json_out(['error' => 'Name fehlt'], 400);
         $U->prepare('update lists set grp=? where grp=? and user=?')->execute([$to, (string)$p('from'), ukey()]);
+        // Freigabe-Links der Sammelmappe gehen mit
+        $U->prepare("update shares set ref=?, title=? where kind='group' and ref=? and user=?")->execute([$to, $to, (string)$p('from'), ukey()]);
         json_out(['lists' => lists_overview()]);
 
     // In welchen eigenen Mappen liegen diese Einträge schon? → {Mappe: Anzahl}
@@ -594,7 +608,7 @@ switch ($a) {
 
     // ----------------------------------------------------------- Freigaben
     case 'share_create':
-        $kind = in_array($p('kind'), ['list', 'folder'], true) ? $p('kind') : 'file';
+        $kind = in_array($p('kind'), ['list', 'folder', 'group'], true) ? $p('kind') : 'file';
         $days = (int)$p('days', 30);
         $ref = (string)$p('ref');
         if ($kind === 'file') {
@@ -609,6 +623,10 @@ switch ($a) {
             if (!is_owner() && $po !== null && $po !== ukey()) json_out(['error' => 'Ordner fehlt'], 404);
             $segs = explode('/', $ref);
             $title = count($segs) > 1 ? end($segs) : (cat_labels()[$ref] ?? $ref);
+        } elseif ($kind === 'group') {
+            // Sammelmappe: alle eigenen Mappen darin (auch was später dazukommt)
+            if ($ref === '' || !group_lists($ref, ukey())) json_out(['error' => 'Sammelmappe fehlt'], 404);
+            $title = $ref;
         } else {
             $l = $U->prepare('select name from lists where id=? and user=?');
             $l->execute([(int)$ref, ukey()]);
@@ -879,11 +897,19 @@ function search(callable $p): array
         $where[] = $w;
     }
     $folder = (string)$p('folder', '');
+    // deep=0: wie im Datei-Explorer nur die Dateien genau dieses Ordners, ohne Unterordner
+    $deep = (string)$p('deep', '1') !== '0';
     if ($folder !== '') {
-        $where[] = '(f.folder = ? or f.folder like ?)';
-        $args[] = $folder;
-        $args[] = $folder . '/%';
+        if ($deep) {
+            $where[] = '(f.folder = ? or f.folder like ?)';
+            $args[] = $folder;
+            $args[] = $folder . '/%';
+        } else {
+            $where[] = 'f.folder = ?';
+            $args[] = $folder;
+        }
     }
+    $inFolder = fn(string $fo) => $folder === '' || $fo === $folder || ($deep && str_starts_with($fo, $folder . '/'));
     $kinds = array_filter(explode(',', (string)$p('kind', '')));
     if ($kinds) {
         $where[] = 'f.kind in (' . implode(',', array_fill(0, count($kinds), '?')) . ')';
@@ -894,7 +920,11 @@ function search(callable $p): array
     $special = $p('special');
     $pf = ['author' => (string)$p('author', ''), 'source' => (string)$p('psource', ''), 'rights' => (string)$p('rights', '')];
     $pfOn = array_filter($pf, fn($x) => $x !== '');
-    if ($special === 'uploads') $where[] = '0';   // nur hochgeladene
+    if ($special === 'uploads') {   // nur neu Dazugekommenes: am PC neu eingelesen (hier) oder im Browser hochgeladen (unten)
+        $fr = array_keys(fresh_shas());
+        $where[] = $fr ? 'f.sha1 in (' . implode(',', array_fill(0, count($fr), '?')) . ')' : '0';
+        array_push($args, ...$fr);
+    }
     // Stücke in Heften nur beim Suchen/Filtern zeigen, beim Durchblättern nur ganze Dateien
     if ($special === 'hidden' && !is_owner()) $special = 'none';
     $hiddenK = hidden_keys();
@@ -984,10 +1014,10 @@ function search(callable $p): array
     {
         $uterms = $q !== '' ? array_values(array_filter(explode(' ', norm($q)))) : [];
         foreach (upload_matches($uterms, (string)$scope) as [$r, $rk]) {
-            if ($folder !== '' && $r['folder'] !== $folder && !str_starts_with($r['folder'], $folder . '/')) continue;
+            if (!$inFolder((string)$r['folder'])) continue;
             if ($kinds && !in_array($r['kind'], $kinds, true)) continue;
-            // „Neu hochgeladen“: nur die letzten 30 Tage – sonst gehören Uploads einfach in ihren Ordner
-            if ($special === 'uploads' && $r['mtime'] < time() - 30 * 86400) continue;
+            // „Neu hochgeladen“: nur die letzten Tage – sonst gehören Uploads einfach in ihren Ordner
+            if ($special === 'uploads' && $r['mtime'] < time() - NEW_DAYS * 86400) continue;
             $add($r, $rk, null);
         }
     }
@@ -999,7 +1029,7 @@ function search(callable $p): array
             if ($r['author'] === '' || array_filter($at, fn($t) => !str_contains(norm($r['author']), $t))) continue;
             $f = get_file_by((string)$u, null);
             if (!$f || isset($bySha[$f['key'] ?? $f['sha1']]) || in_array($f['src'], $hid, true)) continue;
-            if ($folder !== '' && $f['folder'] !== $folder && !str_starts_with($f['folder'], $folder . '/')) continue;
+            if (!$inFolder((string)$f['folder'])) continue;
             if ($kinds && !in_array($f['kind'], $kinds, true)) continue;
             $add($f, -60.0, null);
         }
@@ -1015,7 +1045,7 @@ function search(callable $p): array
             if (!$f || in_array($f['src'], $hid, true)) continue;
             $k = $f['key'] ?? $f['sha1'];
             if (isset($bySha[$k])) { $bySha[$k]['rank'] = min($bySha[$k]['rank'], -120.0); unset($bySha[$k]['snippet']); continue; }
-            if ($folder !== '' && $f['folder'] !== $folder && !str_starts_with($f['folder'], $folder . '/')) continue;
+            if (!$inFolder((string)$f['folder'])) continue;
             if ($kinds && !in_array($f['kind'], $kinds, true)) continue;
             $add($f, -120.0, null);
         }
@@ -1024,7 +1054,7 @@ function search(callable $p): array
     $mg = merged();
     if ($mg && ($folder !== '' || $q !== '')) {
         $qt = $q !== '' ? array_values(array_filter(explode(' ', norm($q)))) : [];
-        $inF = fn(string $fo) => $folder === '' || $fo === $folder || str_starts_with($fo, $folder . '/');
+        $inF = $inFolder;
         $cand = [];
         foreach ($mg as $sha => $lst) {
             foreach ($lst as [$fo, $nm]) {
@@ -1057,7 +1087,7 @@ function search(callable $p): array
         $ptq = $I->prepare('select page, text from pagetext where sha1=?');
         foreach ($pq->fetchAll() as $parent) {
             if ($srcs && !in_array(item_cat($parent), $srcs, true)) continue;
-            if ($folder !== '' && $parent['folder'] !== $folder && !str_starts_with($parent['folder'], $folder . '/')) continue;
+            if (!$inFolder((string)$parent['folder'])) continue;
             if ($kinds && !in_array($parent['kind'], $kinds, true)) continue;
             $ptxt = null;
             foreach (user_parts($parent) as $part) {
@@ -1309,25 +1339,33 @@ function share_view(string $token): array
         }
     } else {
         // Mappe: je Stück alle Stimmen (Instrumente), damit jeder Mitspieler seine sieht
-        foreach (list_items((int)$sh['ref'])['items'] as $it) {
-            if (!empty($it['missing'])) continue;
-            if (!empty($it['textonly'])) {
-                $items[] = ['title' => $it['title'], 'dance' => $it['dance'], 'note' => $it['note'] ?? '', 'voices' => [], 'textonly' => true];
-                continue;
+        $addList = function (int $id, array $extra = []) use (&$items, $fileOut) {
+            foreach (list_items($id)['items'] as $it) {
+                if (!empty($it['missing'])) continue;
+                if (!empty($it['textonly'])) {
+                    $items[] = ['title' => $it['title'], 'dance' => $it['dance'], 'note' => $it['note'] ?? '', 'voices' => [], 'textonly' => true] + $extra;
+                    continue;
+                }
+                $voices = [$fileOut($it)];
+                foreach (piece_voices($it['piece']) as $v) {
+                    if (!$v['url'] || $v['key'] === $it['key'] || in_array($v['kind'], ['video', 'audio'], true)) continue;
+                    $voices[] = $fileOut($v);
+                }
+                $items[] = ['title' => $it['title'], 'dance' => $it['dance'], 'note' => $it['note'] ?? '', 'voices' => $voices] + $extra;
             }
-            $voices = [$fileOut($it)];
-            foreach (piece_voices($it['piece']) as $v) {
-                if (!$v['url'] || $v['key'] === $it['key'] || in_array($v['kind'], ['video', 'audio'], true)) continue;
-                $voices[] = $fileOut($v);
+        };
+        if ($sh['kind'] === 'group') {
+            // Sammelmappe: alle Mappen darin in der Reihenfolge des Absenders; der Empfänger wählt eine Mappe (li = Nummer der Mappe)
+            $lists = [];
+            foreach (group_lists((string)$sh['ref'], (string)($sh['user'] ?? '')) as $i => $l) {
+                $lists[] = $l['name'];
+                $addList((int)$l['id'], ['li' => $i]);
             }
-            $items[] = ['title' => $it['title'], 'dance' => $it['dance'], 'note' => $it['note'] ?? '', 'voices' => $voices];
+        } else {
+            $addList((int)$sh['ref']);
         }
     }
-    $inst = [];
-    // bei Ordnern keine Instrument-Auswahl: es wird alles gezeigt
-    if ($sh['kind'] !== 'folder') foreach ($items as $it) foreach ($it['voices'] as $v) $inst[$v['instrument'] ?: ''] = 1;
-    return ['title' => $sh['title'], 'kind' => $sh['kind'], 'expires' => $sh['expires'], 'items' => $items,
-        'instruments' => array_values(array_filter(array_keys($inst), fn($x) => $x !== ''))];
+    return ['title' => $sh['title'], 'kind' => $sh['kind'], 'expires' => $sh['expires'], 'items' => $items, 'lists' => $lists ?? null];
 }
 
 /** Korrektur speichern, ohne andere Felder derselben Zeile zu verlieren */

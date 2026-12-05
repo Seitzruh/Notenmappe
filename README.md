@@ -38,9 +38,9 @@ in Sammelmappen, die sich links zuklappen lassen:
 
 ![Gitarrenblatt mit gelbem Notizzettel](docs/bilder/notizzettel.jpg)
 
-**So sehen es die Mitspieler** – ohne Konto, jeder wählt sein Instrument und bekommt seine Stimme:
+**So sehen es die Mitspieler** – ohne Konto, die Mappe in deiner Reihenfolge, mit Suche:
 
-<img src="docs/bilder/freigabe-mitspieler.jpg" alt="Freigegebene Mappe mit Instrumentwahl" width="480">
+<img src="docs/bilder/freigabe-mitspieler.jpg" alt="Freigegebene Mappe" width="480">
 
 ### Deine Noten bleiben sicher bei dir
 
@@ -76,6 +76,11 @@ Kurzfassung:
 - **Filter**: Hauptordner (z. B. Griffschrift, Noten), Tanzart, Merkmale (Lied, Weihnachten …), kombinierbar.
 - **Ordner** wie am PC. Exakte Kopien in mehreren Ordnern erscheinen in der Suche nur einmal.
   Jeder Hauptordner ist zugleich ein Filter. Neue Hauptordner legt man mit „+“ bei „Ordner“ oder beim Hochladen an.
+- **Ordnen wie im Datei-Explorer**: Ein Ordner zeigt seine Unterordner und nur die Stücke, die direkt darin liegen.
+  Stücke lassen sich verschieben (am PC auch mit der Maus auf einen Ordner ziehen) und löschen, Ordner umbenennen,
+  verschieben und – wenn leer – löschen. In der App gilt das sofort. Stammt ein Stück aus der Sammlung am PC,
+  zieht „Alles aktualisieren“ dort nach: Die Dateien werden genauso verschoben und umbenannt; Gelöschtes kommt
+  in den Ordner `_Papierkorb` und wird nie endgültig gelöscht.
 - **Mappen**: Stücke zusammenstellen (z. B. für eine Probe) und per Ziehen (⋮⋮) sortieren. Favoriten markierst du mit einem Stern.
   Viele Mappen ordnest du in **Sammelmappen** (z. B. „Auftritte 2026“), die sich links auf- und zuklappen lassen.
   Bei jedem Stück siehst du, in welchen Mappen es schon liegt. Beim Ablegen ist die zuletzt benutzte Mappe gleich markiert.
@@ -100,7 +105,8 @@ Kurzfassung:
   Fehlt ein Stück, trägt man es in der Notenansicht ein („ab Seite … beginnt ein anderes Stück“).
 - **Stimmen & Fassungen**: Ein Stück kann mehrere Dateien haben (Griffschrift, Noten, Gitarre, Text, Video).
 - **Für Mitspieler freigeben**: Ein Link zur Mappe, gültig 1 Tag, 2/7/30 Tage oder unbegrenzt.
-  Mitspieler wählen ihr Instrument und sehen jedes Stück mit ihrer Stimme, ohne Konto.
+  Mitspieler sehen die Mappe in deiner Reihenfolge und können darin suchen, ohne Konto.
+  Bei einer Sammelmappe wählen sie die Mappe.
 - **Offline speichern**: Ein Stück, eine Mappe, ein Ordner, eine Kategorie oder gleich alles wird aufs Gerät geladen
   und klappt dann auch ohne Netz (vor großen Mengen kommt eine Warnung mit Größe und freiem Platz).
 - **Benutzer**: Der Besitzer legt Mitspieler mit eigenen Mappen und Rechten an (Hochladen, Mappen der anderen sehen).
@@ -124,7 +130,8 @@ Kurzfassung:
 Einrichten.bat                Assistent für die Ersteinrichtung (tools/einrichten.py)
 Index aktualisieren.bat       Sammlung einlesen (indexer/notenindex.py)
 Webspace aktualisieren.bat    hochladen (deploy/hochladen.py)
-Alles aktualisieren.bat       Uploads holen + einlesen + hochladen in einem (deploy/uploads_holen.py)
+Alles aktualisieren.bat       Ordnung nachziehen + Uploads holen + einlesen + hochladen in einem
+                              (deploy/ordnung_nachziehen.py, deploy/uploads_holen.py)
 Notenmappe starten.bat        lokal ansehen (braucht portables PHP in tools/php)
 
 indexer/          liest die Sammlungsordner ein (läuft am PC)

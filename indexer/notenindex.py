@@ -171,7 +171,8 @@ def walk_source(src):
         if any((rel_dir.lower() + os.sep).startswith(e + os.sep) for e in excl):
             dns[:] = []
             continue
-        dns[:] = [d for d in dns if not d.startswith(".")]
+        # „_Papierkorb“: in der App gelöschte Stücke (deploy/ordnung_nachziehen.py) – nicht einlesen
+        dns[:] = [d for d in dns if not d.startswith(".") and d != "_Papierkorb"]
         for fn in fns:
             ext = os.path.splitext(fn)[1].lower()
             k = kind_of(ext)
@@ -643,9 +644,16 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
+class _Cache(sqlite3.Connection):
+    first_run_seen = False
+
+
 def open_cache(path):
-    c = sqlite3.connect(path)
+    c = sqlite3.connect(path, factory=_Cache)
+    # seen = wann eine Datei (nach Inhalt) zum ersten Mal eingelesen wurde → Ansicht „Neu hochgeladen“
+    c.first_run_seen = not c.execute("select 1 from sqlite_master where name='seen'").fetchone()
     c.executescript("""
+    create table if not exists seen(sha1 text primary key, first int);
     create table if not exists filecache(path text primary key, size int, mtime real, sha1 text);
     create table if not exists content(sha1 text primary key, version int, kind text, pages int,
         width int, height int, meta text, text text, text_source text, thumb int, error text);
@@ -729,6 +737,10 @@ def main():
             prune_library(src, keep, lib_root, stats)
         cache.commit()
         log(f"{src['key']}: {len(files) - n0} Dateien")
+    # zum ersten Mal gesehene Dateien merken (beim allerersten Lauf gilt der ganze Bestand als alt)
+    now = 0 if cache.first_run_seen else int(time.time())
+    cache.executemany("insert or ignore into seen values(?,?)", [(f["sha1"], now) for f in files])
+    cache.commit()
     log(f"Gesamt {len(files)} Dateien, neu gehasht {stats['hashed']}, kopiert {stats['copied']}, im Spiegel entfernt {stats['removed']}")
 
     # 1b) Browser können TIFF nicht anzeigen: PNG-Kopie für die Anzeige (thumbs/xx/<sha1>_web.png)
@@ -832,8 +844,13 @@ def main():
     create table pieces(key text primary key, title text, n int, kinds text);
     create table pagetext(sha1 text, page int, text text, head text, primary key(sha1, page));
     create table meta(key text primary key, value text);
+    create table fresh(sha1 text primary key, first int);
     create virtual table search using fts5(title, path, meta, body, tokenize='trigram');
     """)
+    # in den letzten 30 Tagen neu dazugekommen (die App zeigt davon die letzten Tage)
+    have = {f["sha1"] for f in files}
+    db.executemany("insert or ignore into fresh values(?,?)", [r for r in cache.execute(
+        "select sha1, first from seen where first >= ?", (int(time.time()) - 30 * 86400,)) if r[0] in have])
     copy_src = {s["key"]: bool(s.get("copy")) for s in cfg["sources"]}
     dupcount = {}
     for f in files:

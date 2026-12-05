@@ -149,6 +149,13 @@ function share_allows(array $sh, array $file): bool
         // alle Stimmen der Stücke in der Mappe (jeder Mitspieler sieht sein Instrument)
         return isset(list_share_shas((int)$sh['ref'])[$file['sha1']]);
     }
+    if ($sh['kind'] === 'group') {
+        // Sammelmappe: alle Mappen darin
+        foreach (group_lists((string)$sh['ref'], (string)($sh['user'] ?? '')) as $l) {
+            if (isset(list_share_shas((int)$l['id'])[$file['sha1']])) return true;
+        }
+        return false;
+    }
     if ($sh['kind'] === 'folder') {
         // ganzer Ordner samt Unterordnern
         foreach (folder_tree_files((string)$sh['ref'], (string)($sh['user'] ?? '')) as [$r]) if ($r['sha1'] === $file['sha1']) return true;

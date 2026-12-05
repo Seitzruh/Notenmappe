@@ -14,7 +14,6 @@
   .wrap h1 { font-size: 22px; margin: 6px 0 2px; }
   .sub { color: var(--muted); margin-bottom: 12px; font-size: 14px; }
   .inst { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); padding: 10px 12px; margin-bottom: 12px; }
-  .inst.ask { outline: 2px solid var(--accent); }
   .inst b { display: block; margin-bottom: 6px; font-size: 14px; }
   .inst .chips { display: flex; gap: 6px; flex-wrap: wrap; }
   .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -25,6 +24,7 @@
   .miss { color: var(--danger); font-size: 12.5px; }
   #vwStar, #vwList, #vwShare { display: none; }
   .grp { font-size: 15px; margin: 18px 0 6px; color: var(--muted); }
+  .find { margin-bottom: 12px; }
 </style>
 </head>
 <body>
@@ -33,6 +33,7 @@
   <h1 id="t">Lädt …</h1>
   <div class="sub" id="s"></div>
   <div class="inst" id="inst" hidden></div>
+  <div class="search find" id="findBox" hidden><input id="find" type="search" placeholder="Suchen …" autocomplete="off" enterkeyhint="search"></div>
   <div class="acts" id="acts"></div>
   <div id="list"></div>
   <!-- Urheberangabe nach AGPL-3.0 §7(b), siehe NOTICE.md – bei Weiterentwicklung erhalten -->
@@ -89,38 +90,35 @@ initViewer({ onOpen: () => {}, onShare: null, onStar: null, onAddToList: null })
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 let D = null;
-// Instrument wird je Gerät gemerkt (gilt für alle Freigaben)
-let inst = localStorage.getItem('nm.share.inst');
-
-/** gemerktes Instrument gilt nur, wenn es in dieser Freigabe vorkommt (sonst: alles zeigen) */
-const effInst = () => (inst === null || inst === '*' || !D.instruments.includes(inst)) ? '*' : inst;
-
-/** passende Stimme für das gewählte Instrument; sonst Noten „für alle“; sonst die vorhandene (mit Hinweis) */
-function voiceFor(item) {
-  const want = effInst();
-  if (want === '*') return item.voices[0] || null;
-  return item.voices.find((v) => v.instrument === want)
-    || item.voices.find((v) => v.instrument === '' && v.cat === 'noten') || item.voices[0] || null;
-}
+/** gezeigt wird die Datei, die der Absender in die Mappe gelegt hat; weitere Stimmen stehen klein darunter */
+const voiceFor = (item) => item.voices[0] || null;
 const vLabel = (v) => v.instrument || v.label;
 
+// Sammelmappe: der Empfänger wählt eine Mappe (je Freigabe gemerkt); Suche gilt für die gezeigte Mappe
+let cur = 0;
+const plain = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
 function render() {
-  const items = D.items;
+  const isGroup = D.kind === 'group';
   const box = $('inst');
-  box.hidden = D.instruments.length < 2;
-  box.classList.toggle('ask', inst === null);
-  const chip = (val, label) => h('button', { class: 'chip' + (inst === val ? ' on' : ''), onclick: () => { inst = val; localStorage.setItem('nm.share.inst', val); render(); } }, label);
-  box.replaceChildren(
-    h('b', {}, inst === null ? 'Welches Instrument spielst du?' : 'Mein Instrument'),
-    h('div', { class: 'chips' }, ...D.instruments.map((x) => chip(x, x)), chip('*', 'alles zeigen')));
-  const queue = items.map(voiceFor);
-  const playable = queue.filter(Boolean);
-  $('acts').replaceChildren(
+  box.hidden = !isGroup || D.lists.length < 2;
+  if (isGroup) {
+    box.replaceChildren(h('b', {}, 'Mappe'), h('div', { class: 'chips' }, ...D.lists.map((name, i) =>
+      h('button', { class: 'chip' + (i === cur ? ' on' : ''), onclick: () => {
+        cur = i; localStorage.setItem('nm.share.cur.' + token, name); $('find').value = ''; render();
+      } }, name, h('small', {}, String(D.items.filter((it) => it.li === i).length))))));
+  }
+  // Reihenfolge und Nummern wie vom Absender festgelegt – die Suche blendet nur aus
+  const all = (isGroup ? D.items.filter((it) => it.li === cur) : D.items).map((it, i) => ({ it, nr: i + 1, v: voiceFor(it) }));
+  const needle = plain($('find').value.trim());
+  const shown = needle ? all.filter(({ it }) => plain([it.title, it.dance, it.note].join(' ')).includes(needle)) : all;
+  const playable = shown.map((x) => x.v).filter(Boolean);
+  const offline = isGroup ? D.items.map(voiceFor).filter(Boolean) : playable;
+  $('acts').replaceChildren(...[
     playable.length ? h('button', { class: 'btn primary', onclick: () => openViewer(playable, 0) }, '📄 Ansehen' + (playable.length > 1 ? ` (${playable.length} Stücke)` : '')) : null,
-    'caches' in window ? h('button', { class: 'btn', onclick: () => saveOffline(playable) }, localStorage.getItem('nm.share.off.' + token) ? '⬇ Offline aktualisieren' : '⬇ Offline speichern') : null);
+    'caches' in window ? h('button', { class: 'btn', onclick: () => saveOffline(offline) }, localStorage.getItem('nm.share.off.' + token) ? '⬇ Offline aktualisieren' : '⬇ Offline speichern') : null].filter(Boolean));
   let group = '';
-  $('list').replaceChildren(...items.flatMap((it, i) => {
-    const v = queue[i];
+  const rows = shown.flatMap(({ it, nr, v }) => {
     // Ordner-Freigabe: Überschrift je Unterordner
     const head = it.group !== undefined && it.group !== group ? h('h3', { class: 'grp' }, '📁 ' + (it.group || D.title)) : null;
     if (it.group !== undefined) group = it.group;
@@ -129,21 +127,24 @@ function render() {
     else th.textContent = v ? (v.ext || '').replace('.', '').toUpperCase() : '–';
     const others = it.voices.filter((x) => x !== v);
     return [head, h('div', { class: 'row', onclick: () => v && openViewer(playable, playable.indexOf(v)) },
-      h('span', { class: 'nr' }, items.length > 1 ? i + 1 : ''), th,
+      h('span', { class: 'nr' }, all.length > 1 ? nr : ''), th,
       h('div', { class: 'r-main' },
         h('div', { class: 'r-title' }, it.title),
         h('div', { class: 'r-sub' },
           v ? h('span', { class: 'badge k-' + v.cat }, vLabel(v)) : h('span', { class: 'miss' }, it.textonly ? '📝 ohne Noten' : 'keine Noten'),
-          v && effInst() !== '*' && v.instrument !== effInst() && !(v.instrument === '' && v.cat === 'noten')
-            ? h('span', { class: 'miss', title: 'Für dein Instrument gibt es hier keine eigene Stimme' }, `(keine ${effInst()}-Stimme)`) : null,
           it.dance ? h('span', { class: 'badge' }, it.dance) : null,
           v?.heft ? h('span', {}, `📖 ${v.heft}, S. ${v.from}${v.to > v.from ? '–' + v.to : ''}`) : v?.pages > 1 ? h('span', {}, v.pages + ' S.') : null),
         it.note ? h('div', { class: 'r-snip' }, '✎ ' + it.note) : null,
         others.length ? h('div', { class: 'others' }, h('small', { style: 'color:var(--muted)' }, v ? 'auch:' : 'vorhanden:'),
           ...others.map((o) => h('button', { class: 'btn sm', title: o.heft ? o.heft + ', S. ' + o.from : o.title, onclick: (e) => { e.stopPropagation(); openViewer([o], 0); } }, vLabel(o)))) : null),
       v ? h('a', { class: 'btn sm', href: v.url + '&dl=1', download: v.name, onclick: (e) => e.stopPropagation(), title: 'Datei laden' }, '⬇') : null)].filter(Boolean);
-  }));
+  });
+  $('list').replaceChildren(...[
+    isGroup ? h('h3', { class: 'grp' }, '☰ ' + (D.lists[cur] ?? '')) : null,
+    ...rows,
+    rows.length ? null : h('div', { class: 'empty' }, needle ? 'Nichts gefunden.' : isGroup ? 'In dieser Mappe ist noch nichts.' : 'Hier ist noch nichts.')].filter(Boolean));
 }
+$('find').addEventListener('input', render);
 
 async function saveOffline(voices) {
   const cache = await caches.open('nm-files');
@@ -167,13 +168,16 @@ try {
   const r = await fetch('api.php?a=share_view&t=' + encodeURIComponent(token));
   D = await r.json();
   if (D.error) throw new Error(D.error);
-  // nur ein Instrument vorhanden → nicht fragen
-  if (D.instruments.length < 2 && inst === null) inst = '*';
-  // Ordner: immer alles zeigen (gemerktes Instrument gilt hier nicht)
-  if (D.kind === 'folder' || D.kind === 'file') inst = '*';
+  if (D.kind === 'group') {
+    D.lists ||= [];
+    cur = Math.max(0, D.lists.indexOf(localStorage.getItem('nm.share.cur.' + token)));
+  }
+  $('findBox').hidden = D.kind === 'file' || D.items.length < 2;
+  $('find').placeholder = D.kind === 'group' ? 'In der Mappe suchen …' : 'Suchen …';
   $('t').textContent = D.title;
   document.title = D.title;
   $('s').textContent = (D.items.length === 1 ? (D.kind === 'folder' ? '1 Datei' : '1 Stück') : D.items.length + (D.kind === 'folder' ? ' Dateien' : ' Stücke'))
+    + (D.kind === 'group' ? ((n) => n > 1 ? ` in ${n} Mappen` : '')(D.lists.length) : '')
     + (D.expires ? ' · Link gültig bis ' + new Date(D.expires.replace(' ', 'T') + 'Z').toLocaleDateString('de-AT') : '');
   render();
 } catch (e) {

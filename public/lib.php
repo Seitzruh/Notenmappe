@@ -29,6 +29,8 @@ function idx(): PDO
         }
         $db = new PDO('sqlite:' . $path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+        // in der App verschobene/umbenannte Ordner und Stücke auf einen neuen Index vom PC anwenden (ordnen.php)
+        try { fs_sync(); } catch (Throwable $e) { error_log('fs_sync: ' . $e->getMessage()); }
     }
     return $db;
 }
@@ -118,6 +120,12 @@ function udb(): PDO
         // Notizzettel je Benutzer und Stück (z. B. Schlagmuster) – liegt in der Anzeige über den Noten, Datei bleibt unverändert
         $db->exec("create table if not exists notes(user text default '', uid text, sha1 text, text text default '',
             updated text default current_timestamp, primary key(user, sha1))");
+        // Merkliste für den PC: in der App verschobene/gelöschte Stücke und umbenannte Ordner der Sammlung (ordnen.php)
+        // kind: file (uid → Ordner dst) | del (uid → Papierkorb) | dir (Ordner src_folder → dst) | rmdir (leerer Ordner src_folder)
+        $db->exec("create table if not exists fileops(id integer primary key, kind text, uid text default '', key text default '',
+            src_folder text default '', dst text default '', name text default '', user text default '',
+            at text default current_timestamp)");
+        $db->exec('create table if not exists fs_state(key text primary key, value text)');
         // eigene Merklisten je Benutzer: user = '' gehört dem Besitzer (erster Benutzer bzw. lokal)
         foreach (['lists', 'shares'] as $t) {
             $c = array_column($db->query("pragma table_info($t)")->fetchAll(), 'name');
@@ -188,6 +196,42 @@ function private_for_me(array $f): bool
 }
 
 /** Quellen aus dem Index, deren Dateien auf diesem Server fehlen (z. B. Lernvideos am Webspace) – werden ausgeblendet */
+/** So viele Tage gilt ein Stück als „neu“ (Ansicht „Neu hochgeladen“). */
+const NEW_DAYS = 3;
+
+/** Am PC neu eingelesene Dateien der letzten Tage: sha1 => Zeitpunkt (Tabelle fresh fehlt in älteren Index-Dateien). */
+function fresh_shas(): array
+{
+    static $f = null;
+    if ($f === null) {
+        $f = [];
+        try {
+            $st = idx()->prepare('select sha1, first from fresh where first >= ?');
+            $st->execute([time() - NEW_DAYS * 86400]);
+            $f = $st->fetchAll(PDO::FETCH_KEY_PAIR);
+        } catch (Throwable $e) {
+        }
+    }
+    return $f;
+}
+
+/** Anzahl der neu eingelesenen Stücke, die dieser Benutzer sehen darf (ohne Stücke in Heften). */
+function fresh_count(): int
+{
+    $fr = array_keys(fresh_shas());
+    if (!$fr) return 0;
+    $hid = hidden_srcs();
+    $hidden = hidden_keys();
+    $st = idx()->prepare('select * from files where parent is null and sha1 in (' . implode(',', array_fill(0, count($fr), '?')) . ')');
+    $st->execute($fr);
+    $seen = [];
+    foreach ($st->fetchAll() as $f) {
+        if (in_array($f['src'], $hid, true) || isset($hidden[$f['key'] ?? $f['sha1']]) || private_for_me($f)) continue;
+        $seen[$f['key'] ?? $f['sha1']] = 1;
+    }
+    return count($seen);
+}
+
 function hidden_srcs(): array
 {
     static $h = null;
@@ -699,7 +743,7 @@ function relink_moved(bool $dry = false): array
     $report = ['dry' => $dry, 'n' => 0, 'tables' => [], 'moved' => [], 'private' => [], 'private_lost' => []];
     $tables = [['overrides', 'uid', 'sha1'], ['pinfo', 'uid', 'sha1'], ['list_items', 'uid', 'sha1'],
         ['stars', 'uid', 'sha1'], ['recent', 'uid', 'sha1'], ['ratings', 'uid', 'key'], ['hidden', 'uid', 'key'],
-        ['merged', 'keeper_uid', 'sha1'], ['notes', 'uid', 'sha1']];
+        ['merged', 'keeper_uid', 'sha1'], ['notes', 'uid', 'sha1'], ['fileops', 'uid', 'key']];
     if (!$dry) $U->beginTransaction();
     try {
         foreach ($tables as [$t, $uc, $kc]) {
@@ -795,3 +839,4 @@ function relink_if_needed(): ?array
 }
 
 require_once __DIR__ . '/stimmen.php';
+require_once __DIR__ . '/ordnen.php';

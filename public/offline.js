@@ -179,7 +179,7 @@ export function filterOffline(items, p) {
   const srcs = p.src ? p.src.split(',') : null;
   const dances = p.dance ? p.dance.split(',') : null;
   const tags = p.tag ? p.tag.split(',') : null;
-  const inFolder = (it) => [it.folder, ...(it.linked || [])].some((f) => f && (f === p.folder || f.startsWith(p.folder + '/')));
+  const inFolder = (it) => [it.folder, ...(it.linked || [])].some((f) => f && (f === p.folder || (p.deep !== '0' && f.startsWith(p.folder + '/'))));
   return items.filter((it) =>
     (!srcs || srcs.includes(it.cat) || srcs.includes(it.src))
     && (!p.folder || inFolder(it))

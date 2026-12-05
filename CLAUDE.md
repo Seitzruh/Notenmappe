@@ -20,7 +20,9 @@ Zielgruppe: Musiker **ohne** Technikkenntnisse. Überblick: `README.md`, Einrich
 - **Nichts Privates ins Repository:** keine Noten, Datenbanken (`*.db`), Zugangsdaten, `*.local.json`,
   `indexer/config.json`, `public/config.php`, echte Namen oder Adressen in Beispielen (siehe `.gitignore`).
 - **Originale der Nutzer nie löschen.** Skripte am PC lesen die Sammlungsordner nur, löschen höchstens in
-  der Kopie `data/files` bzw. am Server.
+  der Kopie `data/files` bzw. am Server. Einzige Ausnahme: `deploy/ordnung_nachziehen.py` zieht nach, was der
+  Besitzer in der App geordnet hat – es **verschiebt und benennt um**, löscht und überschreibt aber nie
+  („Löschen“ = verschieben nach `_Papierkorb` im Hauptordner; entfernt werden nur ganz leere Ordner).
 - **`user.db` am Server ist führend** (Mappen, Favoriten, Freigaben, Benutzer, Uploads). Nie vom PC überschreiben.
 - **Privat beachten:** Alles, was Dateien zeigt oder ausliefert, muss `private_for_me()` (in `public/lib.php`)
   berücksichtigen. Freigabe-Links dürfen private Stücke zeigen.
@@ -30,9 +32,11 @@ Zielgruppe: Musiker **ohne** Technikkenntnisse. Überblick: `README.md`, Einrich
 ## Aufbau
 
 - `public/` – die App (kommt auf den Webspace): `api.php` (JSON), `lib.php`, `stimmen.php`, `file.php`,
+  `ordnen.php` (Stücke/Ordner verschieben, umbenennen, löschen; Merkliste `fileops` für den PC),
   `app.js`, `upload.js`, `viewer.js`, `share.html` (Freigabe-Seite)
 - `indexer/notenindex.py` – liest die Sammlung am PC ein (Texterkennung, Vorschaubilder, `index.db`)
-- `deploy/hochladen.py` (FTP/FTPS oder SSH), `deploy/uploads_holen.py` (Uploads zurück auf den PC)
+- `deploy/hochladen.py` (FTP/FTPS oder SSH), `deploy/uploads_holen.py` (Uploads zurück auf den PC),
+  `deploy/ordnung_nachziehen.py` (in der App geänderte Ordnung in der Sammlung am PC nachziehen)
 - `tools/einrichten.py` – Assistent für die Ersteinrichtung
 
 ## Testen
