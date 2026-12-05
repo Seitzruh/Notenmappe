@@ -117,7 +117,9 @@ async function boot() {
     e.preventDefault();
     startUpload([...e.dataTransfer.files]);
   });
-  $('menuBtn').onclick = () => document.body.classList.toggle('menu');
+  // Handy: Menü von links hereinschieben. Breiter Bildschirm mit offenen Eigenschaften (z. B. Tablet hochkant):
+  // Menü aus- und wieder einblenden, damit die Liste Platz hat – schließt man die Eigenschaften, ist es wieder da
+  $('menuBtn').onclick = () => document.body.classList.toggle(matchMedia('(max-width: 760px)').matches ? 'menu' : 'side-off');
   $('scrim').onclick = () => document.body.classList.remove('menu');
   const q = $('q');
   q.addEventListener('input', debounce(() => {
@@ -159,7 +161,7 @@ async function boot() {
   document.addEventListener('click', (e) => {
     if ($('detail').hidden || !$('dialog').hidden || !$('viewer').hidden) return;
     const t = e.target;
-    if (!t.isConnected || t.closest('#detail, #dialog, #viewer, .row, #installBanner, #toast')) return;
+    if (!t.isConnected || t.closest('#detail, #dialog, #viewer, .row, #installBanner, #toast, #menuBtn')) return;
     closeDetail();
   });
   addEventListener('online', netState);
@@ -1511,6 +1513,7 @@ function closeDetail() {
 
 function hideDetail() {
   $('detail').hidden = true;
+  document.body.classList.remove('detail-open', 'side-off');   // Menü links kommt von selbst zurück
   S.sel = null;
   document.querySelectorAll('.row.sel').forEach((r) => r.classList.remove('sel'));
 }
@@ -1522,6 +1525,7 @@ async function openDetail(it) {
   S.detailItem = it;
   document.querySelectorAll('.row').forEach((r) => r.classList.toggle('sel', r.dataset.uid === it.uid));
   const d = $('detail');
+  document.body.classList.add('detail-open');
   if (d.hidden) history.pushState({ nmDetail: 1 }, '', location.href);
   d.hidden = false;
   d.replaceChildren(h('div', { class: 'empty' }, 'Lädt …'));
