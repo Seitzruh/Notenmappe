@@ -67,12 +67,13 @@ export function initViewer({ onOpen, onShare, onStar, onAddToList, onEdit, onRat
   // sichtbare Blätter-Pfeile links/rechts
   $('vwPrev').onclick = (e) => { e.stopPropagation(); prev(); };
   $('vwNext').onclick = (e) => { e.stopPropagation(); next(); };
+  // dieselben Pfeile nochmal oben in der Leiste
+  $('vwPrevTop').onclick = (e) => { e.stopPropagation(); prev(); };
+  $('vwNextTop').onclick = (e) => { e.stopPropagation(); next(); };
   // Zurück-Taste des Browsers/Handys schließt die Anzeige
   window.addEventListener('popstate', (e) => {
     if (!el.hidden && !e.state?.nmViewer) hide();
   });
-  $('vwPrevItem').onclick = () => gotoItem(S.idx - 1);
-  $('vwNextItem').onclick = () => gotoItem(S.idx + 1);
   $('vwMode').onclick = () => {
     // reihum 1 → 2 → 3 → 1 Seite(n); 3 nur, wenn das Stück mindestens 3 Seiten hat
     const cur = spreadSize();
@@ -105,10 +106,55 @@ export function initViewer({ onOpen, onShare, onStar, onAddToList, onEdit, onRat
     else if (e.key === 'End') { S.page = S.hi; render(); }
   });
 
-  // Tippen links/rechts = blättern, Mitte = Leiste ein/aus; Wischen = blättern
+  // Größer/kleiner: Knöpfe oben, zwei Finger aufziehen, Strg + Mausrad
+  $('vwZoomIn').onclick = (e) => { e.stopPropagation(); setZoom(Z.z * 1.5); };
+  $('vwZoomOut').onclick = (e) => { e.stopPropagation(); setZoom(Z.z / 1.5 < 1.2 ? 1 : Z.z / 1.5); };
+  stage.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey || !canZoom()) return;
+    e.preventDefault();
+    setZoom(Z.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY);
+  }, { passive: false });
+
+  // Tippen links/rechts = blättern, Mitte = Leiste ein/aus; Wischen = blättern.
+  // Vergrößert: ein Finger (oder die Maus) verschiebt das Blatt, zwei Finger ändern die Größe.
   let sx = 0, sy = 0, st = 0;
-  stage.addEventListener('pointerdown', (e) => { sx = e.clientX; sy = e.clientY; st = Date.now(); });
+  const pts = new Map();   // Finger am Bildschirm
+  let pinch = null;        // { d: Abstand am Anfang, z: Größe am Anfang, px, py: Punkt im Blatt unter den Fingern }
+  let moved = false;       // es wurde verschoben oder gezoomt → kein Tippen, kein Wischen
+  const mid = () => { const [a, b] = [...pts.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) }; };
+  stage.addEventListener('pointerdown', (e) => {
+    sx = e.clientX; sy = e.clientY; st = Date.now();
+    if (!pts.size) moved = false;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2 && canZoom()) {
+      const m = mid(), c = zoomCentre();
+      pinch = { d: m.d || 1, z: Z.z, px: (m.x - c.x - Z.x) / Z.z, py: (m.y - c.y - Z.y) / Z.z };
+      moved = true;
+    }
+  });
+  stage.addEventListener('pointermove', (e) => {
+    const p = pts.get(e.pointerId);
+    if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    p.x = e.clientX; p.y = e.clientY;
+    if (pinch && pts.size === 2) {
+      const m = mid(), c = zoomCentre();
+      Z.z = Math.max(1, Math.min(ZMAX, pinch.z * m.d / pinch.d));
+      Z.x = m.x - c.x - pinch.px * Z.z;
+      Z.y = m.y - c.y - pinch.py * Z.z;
+      applyZoom(true);
+    } else if (pts.size === 1 && Z.z > 1) {
+      if (Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10) moved = true;
+      Z.x += dx; Z.y += dy;
+      applyZoom(false);
+    }
+  });
+  const lift = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
+  stage.addEventListener('pointercancel', lift);
+  stage.addEventListener('pointerleave', lift);
   stage.addEventListener('pointerup', (e) => {
+    lift(e);
+    if (moved || pts.size) return;
     if (S.kind === 'video' || S.kind === 'audio') return;
     const dx = e.clientX - sx, dy = e.clientY - sy;
     if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - st < 800) {
@@ -266,9 +312,6 @@ async function load(atEnd) {
   $('vwTitle').textContent = item.title;
   starState();
   rateState();
-  $('vwPrevItem').disabled = S.idx === 0;
-  $('vwNextItem').disabled = S.idx >= S.queue.length - 1;
-  $('vwPrevItem').style.visibility = $('vwNextItem').style.visibility = S.queue.length > 1 ? '' : 'hidden';
   stage.replaceChildren(msg('Lädt …'));
   if (item.kind !== 'text') S.onOpen && S.onOpen(item);
   showNote(item, token);
@@ -360,14 +403,52 @@ function prev() {
 function updateNav() {
   const pdf = S.kind === 'pdf' && S.doc;
   const vis = pdf ? visiblePages() : [1];
-  $('vwPrev').disabled = S.idx === 0 && (!pdf || vis[0] <= S.lo);
-  $('vwNext').disabled = S.idx >= S.queue.length - 1 && (!pdf || vis[vis.length - 1] >= S.hi);
+  $('vwPrev').disabled = $('vwPrevTop').disabled = S.idx === 0 && (!pdf || vis[0] <= S.lo);
+  $('vwNext').disabled = $('vwNextTop').disabled = S.idx >= S.queue.length - 1 && (!pdf || vis[vis.length - 1] >= S.hi);
+}
+
+// ---- Größer / kleiner (Zoom): das Blatt wird vergrößert und lässt sich verschieben
+const ZMAX = 5;
+const Z = { z: 1, x: 0, y: 0, key: '', t: null };
+const canZoom = () => S.kind === 'pdf' || S.kind === 'image';
+/** Mitte der Anzeige am Bildschirm (ohne Verschiebung) */
+function zoomCentre() {
+  const r = stage.getBoundingClientRect();
+  return { x: r.left + r.width / 2 - Z.x, y: r.top + r.height / 2 - Z.y };
+}
+/** Größe setzen; der Punkt (cx, cy) am Bildschirm bleibt, wo er ist (sonst die Mitte) */
+function setZoom(z, cx, cy) {
+  if (!canZoom()) return;
+  z = Math.max(1, Math.min(ZMAX, z));
+  const c = zoomCentre();
+  const px = ((cx ?? c.x) - c.x - Z.x) / Z.z, py = ((cy ?? c.y) - c.y - Z.y) / Z.z;
+  Z.x = (cx ?? c.x) - c.x - px * z;
+  Z.y = (cy ?? c.y) - c.y - py * z;
+  Z.z = z;
+  applyZoom(true);
+}
+function applyZoom(sharpen) {
+  if (Z.z < 1.02) { Z.z = 1; Z.x = Z.y = 0; }
+  const mx = (Z.z - 1) * stage.clientWidth / 2, my = (Z.z - 1) * stage.clientHeight / 2;
+  Z.x = Math.max(-mx, Math.min(mx, Z.x));
+  Z.y = Math.max(-my, Math.min(my, Z.y));
+  stage.style.transform = Z.z > 1 ? `translate(${Z.x}px, ${Z.y}px) scale(${Z.z})` : '';
+  el.classList.toggle('zoomed', Z.z > 1);
+  $('vwZoomOut').hidden = $('vwZoomIn').hidden = !canZoom();
+  $('vwZoomOut').disabled = Z.z <= 1;
+  $('vwZoomIn').disabled = Z.z >= ZMAX;
+  // nach dem Vergrößern scharf nachzeichnen (PDF)
+  if (sharpen && S.kind === 'pdf') { clearTimeout(Z.t); Z.t = setTimeout(() => render(), 300); }
 }
 
 async function render() {
   const item = S.queue[S.idx];
   if (!item) return;
   updateNav();
+  // anderes Stück oder andere Seite: wieder die ganze Seite zeigen
+  const zkey = [S.idx, item.url, S.kind, S.page, S.whole ? 1 : 0, spreadSize()].join('|');
+  if (zkey !== Z.key) { Z.key = zkey; Z.z = 1; Z.x = Z.y = 0; clearTimeout(Z.t); }
+  applyZoom(false);
   const seq = ++S.rseq;
   const modeBtn = $('vwMode');
   const offBtn = $('vwOffset');
@@ -443,12 +524,14 @@ async function render() {
     const page = await S.doc.getPage(n);
     const v1 = page.getViewport({ scale: 1 });
     const scale = Math.min(W / v1.width, H / v1.height);
-    const vp = page.getViewport({ scale: scale * dpr });
+    // vergrößert: feiner zeichnen, damit es scharf bleibt – aber nicht größer, als Tablets vertragen (ca. 12 Mio. Bildpunkte)
+    const fine = Math.max(1, Math.min(Z.z, Math.sqrt(12e6 / (v1.width * v1.height * scale * scale * dpr * dpr * pages.length))));
+    const vp = page.getViewport({ scale: scale * dpr * fine });
     const c = document.createElement('canvas');
     c.width = Math.floor(vp.width);
     c.height = Math.floor(vp.height);
-    c.style.width = Math.floor(vp.width / dpr) + 'px';
-    c.style.height = Math.floor(vp.height / dpr) + 'px';
+    c.style.width = Math.floor(vp.width / dpr / fine) + 'px';
+    c.style.height = Math.floor(vp.height / dpr / fine) + 'px';
     await page.render({ canvas: c, viewport: vp }).promise;
     return c;
   }));
