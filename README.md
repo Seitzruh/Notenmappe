@@ -68,6 +68,32 @@ Kurzfassung:
 4. `Webspace aktualisieren.bat`: per FTP (oder SSH) hochladen, danach immer nur Geändertes
 5. Im Alltag: `Alles aktualisieren.bat` gleicht PC und Webspace in beide Richtungen ab
 
+## Ordner, Kategorien, Mappen: drei Sichten auf dieselben Noten
+
+Die Notenmappe zeigt deine Stücke auf drei Arten. Es sind immer dieselben Dateien, nur anders sortiert.
+
+**Zuerst kommt jede Datei in einen Ordner – genau wie am PC.** Dort liegt sie, und zwar nur einmal.
+Beim Hochladen wählst du den Ordner (oder legst einen neuen an). Hast du schon eine Sammlung am PC, übernimmt
+die Notenmappe deine Ordner so, wie sie dort sind. Alles Weitere baut darauf auf.
+
+| Sicht | Was sie zeigt | Wofür |
+|---|---|---|
+| **📁 Ordner** | Wo die Datei liegt: Hauptordner, Unterordner, Stücke – wie im Datei-Explorer | Ablegen und aufräumen: verschieben, umbenennen, löschen |
+| **Kategorien** | Alle Stücke eines Hauptordners auf einmal, z. B. „Griffschrift“, „Noten“, „Liedtext“, „Gitarre“, „Lernvideo“ – egal in welchem Unterordner | Schnell eingrenzen und mit Tanzart oder Merkmal kombinieren |
+| **☰ Mappen** | Stücke, die du für einen Anlass zusammenstellst (Probe, Auftritt, Kurs), in deiner Reihenfolge | Spielen und mit Mitspielern teilen |
+
+- **Ordner** sind der Ablageplatz. Ein Klick auf „Ordner“ zeigt die oberste Ebene (die Hauptordner), von dort geht es
+  Ebene für Ebene hinunter und mit „Ebene höher“ wieder zurück. Ein Ordner zeigt seine Unterordner und nur die Stücke,
+  die direkt darin liegen. Die Suche in einem Ordner durchsucht auch seine Unterordner.
+- **Kategorien** musst du nicht eigens pflegen: Jeder Hauptordner ist zugleich eine Kategorie und damit ein Filter.
+  Wer einen neuen Hauptordner anlegt, bekommt automatisch eine neue Kategorie. Liegt ein einzelnes Stück einmal im
+  „falschen“ Hauptordner, lässt sich seine Kategorie im Detail des Stücks ändern, ohne es zu verschieben.
+- **Mappen** enthalten keine Kopien, sondern nur Verweise. Dasselbe Stück kann in beliebig vielen Mappen liegen und
+  bleibt trotzdem in seinem Ordner. Nimmst du ein Stück aus einer Mappe oder löschst die ganze Mappe, bleibt die Datei
+  erhalten. Verschiebst du ein Stück in einen anderen Ordner, bleibt es in seinen Mappen.
+
+Kurz gesagt: **Ordner** sagen, wo etwas liegt. **Kategorien** sagen, was es ist. **Mappen** sagen, wann du es spielst.
+
 ## Was die App kann
 
 - **Suche** über Titel, Ordner, PDF-Eigenschaften und den Text in den Dateien (bei Fotos per Texterkennung).
