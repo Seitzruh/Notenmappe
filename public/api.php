@@ -1005,9 +1005,9 @@ function search(callable $p): array
         if ($tags && !array_intersect($tags, $item['tags'])) return;
         // Komponist, Quelle, Rechte ('offen' = ungeklärt)
         foreach ($pfOn as $k => $want) if ($item[$k] !== ($want === 'offen' ? '' : $want)) return;
-        // Bewertungsfilter: „ab n Sternen“ (unbewertete bleiben sichtbar), „nur bewertete“
+        // Bewertungsfilter: „ab n Sternen“ zeigt nur Stücke mit mindestens n Sternen (unbewertete nicht), „nur bewertete“
         if ($minr === 'rated' && !$item['rating']) return;
-        if (is_numeric($minr) && $item['rating'] && $item['rating'] < (int)$minr) return;
+        if (is_numeric($minr) && (int)$item['rating'] < (int)$minr) return;
         if ($item['dance'] !== '') $dfac[$item['dance']][$key] = 1;
         if ($facetOnly) return;
         if ($dances && !in_array($item['dance'], $dances, true)) return;
@@ -1178,9 +1178,10 @@ function search(callable $p): array
         return strnatcasecmp($nc[$a] ??= norm((string)$a), $nc[$b] ??= norm((string)$b));
     };
     usort($items, match ($sort) {
-        // Suchwort im Titel zuerst; darin 4- und 5-Sterne-Fassungen ganz oben (5 vor 4), dann wie gefunden
+        // Suchwort im Titel zuerst; in beiden Gruppen (und ohne Suchwort) 4- und 5-Sterne-Fassungen ganz oben (5 vor 4),
+        // dann wie gefunden
         'rank' => fn($a, $b) => ($a['rank'] > -90) <=> ($b['rank'] > -90)
-            ?: ($a['rank'] <= -90 ? (($b['rating'] >= 4 ? $b['rating'] : 0) <=> ($a['rating'] >= 4 ? $a['rating'] : 0)) : 0)
+            ?: (($b['rating'] >= 4 ? $b['rating'] : 0) <=> ($a['rating'] >= 4 ? $a['rating'] : 0))
             ?: $a['rank'] <=> $b['rank'] ?: $coll($a['title'], $b['title']),
         'folder' => fn($a, $b) => $coll($a['folder'], $b['folder']) ?: $coll($a['title'], $b['title']),
         'new' => fn($a, $b) => $b['mtime'] <=> $a['mtime'],

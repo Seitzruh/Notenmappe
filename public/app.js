@@ -998,8 +998,8 @@ function renderFilters() {
       ...[['rank', 'Beste Treffer zuerst'], ['title', 'Titel A–Z'], ['rating', 'Beste Bewertung zuerst'], ['folder', 'Ordner'], ['dance', 'Tanzart'], ['new', 'Neueste zuerst']]
         .map(([v, l]) => h('option', { value: v, selected: (S.sort || 'rank') === v }, l)));
     out.push(sel);
-    // Bewertung: schwächere Fassungen ausblenden
-    out.push(h('select', { class: 'sortsel', title: 'Nach Bewertung filtern (unbewertete bleiben sichtbar)', onchange: (e) => { S.minr = e.target.value; localStorage.setItem('nm.minr', S.minr); refresh(); } },
+    // Bewertung: nur Stücke mit mindestens so vielen Sternen (unbewertete fallen weg)
+    out.push(h('select', { class: 'sortsel', title: 'Nur Stücke mit mindestens so vielen Sternen zeigen (unbewertete nicht)', onchange: (e) => { S.minr = e.target.value; localStorage.setItem('nm.minr', S.minr); refresh(); } },
       ...[['', 'Bewertung: alle'], ['2', 'ab ★★'], ['3', 'ab ★★★'], ['4', 'ab ★★★★'], ['5', 'nur ★★★★★'], ['rated', 'nur bewertete']]
         .map(([v, l]) => h('option', { value: v, selected: (S.minr || '') === v }, l))));
   }
