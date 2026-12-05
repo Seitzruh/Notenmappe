@@ -34,7 +34,7 @@ Noten\                         ← diesen Ordner wählst du beim Einrichten
 
 Unterstützt werden PDF, JPG, PNG, GIF, WEBP, BMP, TIF sowie Videos und Audio. Eine große Video-Sammlung
 kann am PC bleiben und wird dann nicht hochgeladen. Einzelne Lernvideos lädst du in der App hoch
-(Kategorie „Lernvideo“, bis 500 MB je Datei) und gibst sie gezielt per Link frei, z. B. einem Schüler.
+(Hauptordner „Lernvideo“, bis 500 MB je Datei) und gibst sie gezielt per Link frei, z. B. einem Schüler.
 
 Keine Sammlung am PC? Kein Problem: Überspringe Schritt 2 des Assistenten. Die Noten kommen dann
 später direkt im Browser per Foto oder PDF in die App.

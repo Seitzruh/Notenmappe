@@ -68,32 +68,36 @@ Kurzfassung:
 4. `Webspace aktualisieren.bat`: per FTP (oder SSH) hochladen, danach immer nur Geändertes
 5. Im Alltag: `Alles aktualisieren.bat` gleicht PC und Webspace in beide Richtungen ab
 
-## Ordner, Kategorien, Mappen: drei Sichten auf dieselben Noten
+## Ordner, Suche, Mappen: drei Sichten auf dieselben Noten
 
 Die Notenmappe zeigt deine Stücke auf drei Arten. Es sind immer dieselben Dateien, nur anders sortiert.
 
 **Zuerst kommt jede Datei in einen Ordner – genau wie am PC.** Dort liegt sie, und zwar nur einmal.
-Beim Hochladen wählst du den Ordner (oder legst einen neuen an). Hast du schon eine Sammlung am PC, übernimmt
-die Notenmappe deine Ordner so, wie sie dort sind. Alles Weitere baut darauf auf.
+Beim Hochladen wählst du den Hauptordner und den Ordner (oder legst einen neuen an). Hast du schon eine Sammlung
+am PC, übernimmt die Notenmappe deine Ordner so, wie sie dort sind. Alles Weitere baut darauf auf.
 
 | Sicht | Was sie zeigt | Wofür |
 |---|---|---|
 | **📁 Ordner** | Wo die Datei liegt: Hauptordner, Unterordner, Stücke – wie im Datei-Explorer | Ablegen und aufräumen: verschieben, umbenennen, löschen |
-| **Kategorien** | Alle Stücke eines Hauptordners auf einmal, z. B. „Griffschrift“, „Noten“, „Liedtext“, „Gitarre“, „Lernvideo“ – egal in welchem Unterordner | Schnell eingrenzen und mit Tanzart oder Merkmal kombinieren |
-| **☰ Mappen** | Stücke, die du für einen Anlass zusammenstellst (Probe, Auftritt, Kurs), in deiner Reihenfolge | Spielen und mit Mitspielern teilen |
+| **🔍 Suche** | Alle Stücke auf einmal, eingegrenzt nach Hauptordner (z. B. „Griffschrift“, „Noten“, „Gitarre“), Tanzart, Merkmal und Bewertung | Schnell finden, egal in welchem Unterordner etwas liegt |
+| **☰ Mappen** | Stücke, die du für einen Anlass zusammenstellst (Probe, Auftritt, Kurs), in deiner Reihenfolge | Spielen und für Mitspieler freigeben |
 
 - **Ordner** sind der Ablageplatz. Ein Klick auf „Ordner“ zeigt die oberste Ebene (die Hauptordner), von dort geht es
   Ebene für Ebene hinunter und mit „Ebene höher“ wieder zurück. Ein Ordner zeigt seine Unterordner und nur die Stücke,
-  die direkt darin liegen. Die Suche in einem Ordner durchsucht auch seine Unterordner.
-- **Kategorien** musst du nicht eigens pflegen: Jeder Hauptordner ist zugleich eine Kategorie und damit ein Filter.
-  Du findest sie in der „🔍 Suche“ als Knöpfe über der Liste; die Hauptordner tragen links dasselbe Symbol (🪗, 𝄞, 🎸 …).
-  Wer einen neuen Hauptordner anlegt, bekommt automatisch eine neue Kategorie. Liegt ein einzelnes Stück einmal im
-  „falschen“ Hauptordner, lässt sich seine Kategorie im Detail des Stücks ändern, ohne es zu verschieben.
+  die direkt darin liegen. Jeder Hauptordner hat ein Symbol (🪗, 𝄞, 🎸 … oder einfach 📁), das der Besitzer beim
+  Anlegen oder später über „Symbol ändern“ wählt.
+- **Suche** durchsucht alles. Über der Liste stehen die Hauptordner als Knöpfe mit ihrem Symbol; ein Tipp grenzt auf
+  diesen Hauptordner ein. Eigene Kategorien gibt es nicht mehr – die Hauptordner sind die Einteilung. Liegt ein Stück
+  im falschen Hauptordner, verschiebst du es einfach.
 - **Mappen** enthalten keine Kopien, sondern nur Verweise. Dasselbe Stück kann in beliebig vielen Mappen liegen und
   bleibt trotzdem in seinem Ordner. Nimmst du ein Stück aus einer Mappe oder löschst die ganze Mappe, bleibt die Datei
   erhalten. Verschiebst du ein Stück in einen anderen Ordner, bleibt es in seinen Mappen.
 
-Kurz gesagt: **Ordner** sagen, wo etwas liegt. **Kategorien** sagen, was es ist. **Mappen** sagen, wann du es spielst.
+Kurz gesagt: **Ordner** sagen, wo etwas liegt. Die **Suche** findet es. **Mappen** sagen, wann du es spielst.
+
+Das Menü links folgt derselben Reihenfolge: Suche, Favoriten, Ordner, Meine Mappen. Unter „Weiteres“ stehen
+Freigaben, Benutzer, Zuletzt geöffnet, Neu hochgeladen und Offline gespeichert. Am Tablet hochkant blendet sich das
+Menü aus, sobald die Eigenschaften eines Stücks aufgehen; mit ☰ holst du es zurück.
 
 ## Was die App kann
 
@@ -101,13 +105,16 @@ Kurz gesagt: **Ordner** sagen, wo etwas liegt. **Kategorien** sagen, was es ist.
   Unter dem Suchfeld stehen deine letzten Suchbegriffe und beim Tippen passende Titel. Umlaute sind egal
   („landler“ findet auch „Ländler“).
 - **Filter**: Hauptordner (z. B. Griffschrift, Noten), Tanzart, Merkmale (Lied, Weihnachten …), kombinierbar.
+- **Bewertung**: Jedes Stück bekommt bis zu fünf Sterne. Der Filter „ab ★★★“ zeigt nur Stücke mit mindestens so
+  vielen Sternen. Bei „Beste Treffer zuerst“ stehen 5- und 4-Sterne-Stücke immer oben.
 - **Ordner** wie am PC. Exakte Kopien in mehreren Ordnern erscheinen in der Suche nur einmal.
   Jeder Hauptordner ist zugleich ein Filter. Neue Hauptordner legt man mit „+“ bei „Ordner“ oder beim Hochladen an.
 - **Ordnen wie im Datei-Explorer**: Ein Ordner zeigt seine Unterordner und nur die Stücke, die direkt darin liegen.
   Stücke lassen sich verschieben (am PC auch mit der Maus auf einen Ordner ziehen) und löschen, Ordner umbenennen,
   verschieben und – wenn leer – löschen. In der App gilt das sofort. Stammt ein Stück aus der Sammlung am PC,
   zieht „Alles aktualisieren“ dort nach: Die Dateien werden genauso verschoben und umbenannt; Gelöschtes kommt
-  in den Ordner `_Papierkorb` und wird nie endgültig gelöscht.
+  in den Ordner `_Papierkorb` und wird nie endgültig gelöscht. Ein eigenes „Ausblenden“ gibt es nicht: Was weg soll,
+  wird gelöscht. Zurückholen geht am PC – die Datei aus `_Papierkorb` wieder an ihren Platz legen.
 - **Mappen**: Stücke zusammenstellen (z. B. für eine Probe) und per Ziehen (⋮⋮) sortieren. Favoriten markierst du mit einem Stern.
   Viele Mappen ordnest du in **Sammelmappen** (z. B. „Auftritte 2026“), die sich links auf- und zuklappen lassen.
   Bei jedem Stück siehst du, in welchen Mappen es schon liegt. Beim Ablegen ist die zuletzt benutzte Mappe gleich markiert.
@@ -115,12 +122,15 @@ Kurz gesagt: **Ordner** sagen, wo etwas liegt. **Kategorien** sagen, was es ist.
   Sie liegt beim Spielen als kleiner gelber Zettel über den Noten, lässt sich verschieben und zusammenklappen
   und funktioniert bei PDF, Fotos und Bildern gleich. Die Datei selbst bleibt unverändert, die Notiz sieht nur du.
 - **Spielen ▶**: Alle Stücke der Ansicht laufen hintereinander, wahlweise 1, 2 oder 3 Seiten nebeneinander.
-  Blättern geht mit Tippen, Wischen, den Pfeiltasten oder einem Bluetooth-Fußpedal.
+  Blättern geht mit Tippen, Wischen, den Pfeilen ‹ › (am Rand und oben in der Leiste), den Pfeiltasten oder einem
+  Bluetooth-Fußpedal. Nach der letzten Seite kommt von selbst das nächste Stück.
+- **Zoomen**: In der Notenansicht mit „+“ und „−“, am Tablet mit zwei Fingern, am PC mit Strg + Mausrad.
+  Das vergrößerte Blatt lässt sich mit dem Finger oder der Maus verschieben; beim Blättern zeigt die App wieder die ganze Seite.
 - **Hochladen im Browser**: Foto mit dem Handy, PDF oder Bild. Mehrere Fotos werden zu einer PDF, und der
   „Scan-Look“ macht das Papier weiß. Titel, Tanzart und Instrument werden vorgeschlagen.
   Bitte gruppiert hochladen: Griffschrift und Noten in getrennten Durchgängen.
 - **Lernvideos hochladen und freigeben**: Ein Lehrer lädt z. B. mit dem iPhone aufgenommene Videos hoch
-  (MP4/MOV/WEBM, Kategorie „Lernvideo“). Chrome, Edge und Safari verkleinern sie dabei automatisch auf 720p,
+  (MP4/MOV/WEBM, Hauptordner „Lernvideo“). Chrome, Edge und Safari verkleinern sie dabei automatisch auf 720p,
   auch große Handy-Videos; ohne Verkleinern gilt die Grenze von 500 MB je Datei. Er gibt seinem Schüler gezielt einzelne
   Videos oder eine Mappe per Link frei. Der Schüler sieht nur diese, spult vor und zurück und braucht kein Konto.
   Große Dateien werden automatisch in Stücken übertragen. Darum stört die Upload-Grenze des Webspace
@@ -131,10 +141,11 @@ Kurz gesagt: **Ordner** sagen, wo etwas liegt. **Kategorien** sagen, was es ist.
   Jedes Stück lässt sich einzeln suchen, bewerten, in Mappen legen und öffnet direkt auf seiner Seite.
   Fehlt ein Stück, trägt man es in der Notenansicht ein („ab Seite … beginnt ein anderes Stück“).
 - **Stimmen & Fassungen**: Ein Stück kann mehrere Dateien haben (Griffschrift, Noten, Gitarre, Text, Video).
-- **Für Mitspieler freigeben**: Ein Link zur Mappe, gültig 1 Tag, 2/7/30 Tage oder unbegrenzt.
+- **🔗 Freigabe**: Ein Link zu einem Stück, einem Ordner oder einer Mappe, gültig 1 Tag, 2/7/30 Tage oder unbegrenzt.
+  Ein einzelnes Stück lässt sich dort auch direkt als Datei senden (WhatsApp, Mail …).
   Mitspieler sehen die Mappe in deiner Reihenfolge und können darin suchen, ohne Konto.
   Bei einer Sammelmappe wählen sie die Mappe.
-- **Offline speichern**: Ein Stück, eine Mappe, ein Ordner, eine Kategorie oder gleich alles wird aufs Gerät geladen
+- **Offline speichern**: Ein Stück, eine Mappe, ein Ordner oder gleich alles wird aufs Gerät geladen
   und klappt dann auch ohne Netz (vor großen Mengen kommt eine Warnung mit Größe und freiem Platz).
 - **Benutzer**: Der Besitzer legt Mitspieler mit eigenen Mappen und Rechten an (Hochladen, Mappen der anderen sehen).
 - **Abgleich mit dem PC, in beide Richtungen**: Deine Sammlung auf dem PC (z. B. in OneDrive) wird
