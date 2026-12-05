@@ -108,7 +108,6 @@ switch ($a) {
             'see_all' => user_can('see_all'),
             'can_upload' => user_can('upload'),
             'owner' => is_owner(),
-            'hidden_n' => is_owner() ? count(hidden_keys()) : 0,
             'fs_pending' => is_owner() ? fs_pending() : 0,
             'folder_icons' => (object)array_column($U->query('select path, icon from folder_icons')->fetchAll(), 'icon', 'path'),   // Änderungen an Ordnern/Stücken, die der PC noch nachziehen muss
             'authors' => pinfo_counts('author'),
@@ -375,25 +374,6 @@ switch ($a) {
         foreach (['author', 'source', 'rights'] as $k) if ($p($k) !== null) $v[$k] = $p($k);
         pinfo_save($f, $v);
         json_out(['ok' => true]);
-
-    // Stücke online ausblenden bzw. wieder zeigen (nur Besitzer; die Dateien bleiben erhalten)
-    case 'hide':
-        if (!is_owner()) json_out(['error' => 'Nur der Besitzer kann Stücke ausblenden'], 403);
-        $on = (bool)$p('on', true);
-        $n = 0;
-        foreach (array_slice((array)$p('uids', []), 0, 5000) as $uid) {
-            $f = get_file_by((string)$uid, null);
-            if (!$f) continue;
-            $key = $f['key'] ?? $f['sha1'];
-            if ($on) $U->prepare('insert or replace into hidden(key, uid, title, user) values(?,?,?,?)')->execute([$key, $f['uid'], $f['title'], ukey()]);
-            else {
-                $U->prepare('delete from hidden where key=?')->execute([$key]);
-                // war es zum Löschen vorgemerkt: der PC lässt die Datei dann, wo sie ist
-                $U->prepare("delete from fileops where kind='del' and key=?")->execute([$key]);
-            }
-            $n++;
-        }
-        json_out(['ok' => true, 'n' => $n]);
 
     // Angaben für viele Stücke auf einmal (nur die übergebenen Felder ändern)
     case 'pinfo_bulk':
@@ -948,9 +928,8 @@ function search(callable $p): array
         array_push($args, ...$fr);
     }
     // Stücke in Heften nur beim Suchen/Filtern zeigen, beim Durchblättern nur ganze Dateien
-    if ($special === 'hidden' && !is_owner()) $special = 'none';
     $hiddenK = hidden_keys();
-    $includeParts = $q !== '' || $dances || $tags || $pfOn || $special === 'hidden' || in_array($special, ['stars', 'recent'], true);
+    $includeParts = $q !== '' || $dances || $tags || $pfOn || in_array($special, ['stars', 'recent'], true);
     // Stücke in Heften werden immer gelesen: beim Durchblättern nur für die Tanzart-Auswahl gezählt, nicht gezeigt
     if ($hid = hidden_srcs()) {
         $where[] = 'f.src not in (' . implode(',', array_fill(0, count($hid), '?')) . ')';
@@ -996,8 +975,8 @@ function search(callable $p): array
     $add = function (array $f, float $rk, ?string $snip, bool $facetOnly = false) use (&$dfac, &$bySha, $stars, $recent, $special, $dances, $tags, $pieceCount, $srcs, $minr, $pfOn, $hiddenK) {
         $key = $f['key'] ?? $f['sha1'];
         if (private_for_me($f)) return;   // privat: nur Besitzer und wer es privat gestellt hat
-        // ausgeblendete nur in der Ansicht „Ausgeblendet“
-        if (isset($hiddenK[$key]) !== ($special === 'hidden')) return;
+        // gelöschte (am PC noch nicht im Papierkorb) zeigt die App nicht mehr
+        if (isset($hiddenK[$key])) return;
         if ($special === 'stars' && !isset($stars[$key])) return;
         if ($special === 'recent' && !isset($recent[$key])) return;
         $item = present($f);

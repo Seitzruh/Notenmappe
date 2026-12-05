@@ -369,7 +369,6 @@ function renderNav() {
       navItem('🕘', 'Zuletzt geöffnet', null, { type: 'recent' }),
       I.uploads ? navItem('⬆', 'Neu hochgeladen', I.uploads, { type: 'uploads' }) : null,
       canOffline() ? navItem('📴', 'Offline gespeichert', packs().length || null, { type: 'offline' }) : null,
-      I.owner && I.hidden_n ? navItem('🙈', 'Ausgeblendet', I.hidden_n, { type: 'hidden' }) : null,
       // Urheberangabe + Quellcode (AGPL-3.0, Zusatzbedingung 7(b) in NOTICE.md) – bei Weiterentwicklung erhalten
       h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); aboutDialog(); } },
         h('span', { class: 'ic' }, 'ⓘ'), h('span', { class: 'lbl' }, 'Über die Notenmappe')),
@@ -480,7 +479,6 @@ function searchParams() {
   if (v.type === 'stars') params.special = 'stars';
   if (v.type === 'recent') { params.special = 'recent'; if (!S.sort) params.sort = 'opened'; }
   if (v.type === 'uploads') { params.special = 'uploads'; if (!S.sort) params.sort = 'new'; }
-  if (v.type === 'hidden') params.special = 'hidden';
   return params;
 }
 
@@ -632,7 +630,6 @@ function viewTitle() {
   if (v.type === 'stars') return 'Favoriten';
   if (v.type === 'recent') return 'Zuletzt geöffnet';
   if (v.type === 'uploads') return 'Neu hochgeladen (3 Tage)';
-  if (v.type === 'hidden') return 'Ausgeblendet (nur online)';
   if (v.type === 'src') return S.info.sources.find((s) => s.key === v.id)?.label || v.id;
   if (v.type === 'folder') return v.id.split('/').slice(1).join(' › ') || (S.info.sources.find((s) => s.key === v.id)?.label ?? v.id);
   if (v.type === 'shares') return 'Freigaben';
@@ -681,7 +678,7 @@ function renderHead() {
     // Verwaltung steht in der Liste selbst
   } else if (!['shares', 'tree', 'folders'].includes(S.view.type)) {
     const flat = flatFolder();   // Ordner: offline immer samt Unterordnern
-    if (canOffline() && !S.offlineResult && (S.total || nSub) && S.view.type !== 'hidden') {
+    if (canOffline() && !S.offlineResult && (S.total || nSub)) {
       const key = viewPackKey();
       acts.push(h('button', { class: 'btn sm quiet', title: flat ? 'Diesen Ordner samt Unterordnern auf diesem Gerät speichern – geht dann auch ohne Internet'
         : 'Alles, was diese Ansicht zeigt (samt Filter und Suche), auf diesem Gerät speichern – geht dann auch ohne Internet',
@@ -699,14 +696,9 @@ function renderHead() {
       } }, all ? '☐ Keine' : '☑ Alle'));
     }
     if (S.picking && S.picked.size) acts.push(h('button', { class: 'btn sm primary', onclick: () => addToListDialog([...S.picked]) }, '+ Zur Mappe'));
-    const fsUids = S.view.type === 'hidden' ? [] : items.filter((i) => S.picked.has(i.uid) && canFs(i)).map((i) => i.uid);
+    const fsUids = items.filter((i) => S.picked.has(i.uid) && canFs(i)).map((i) => i.uid);
     if (S.picking && fsUids.length) acts.push(h('button', { class: 'btn sm', title: 'Ausgewählte Stücke in einen anderen Ordner legen (am PC auch: auf einen Ordner ziehen)', onclick: () => moveDialog(fsUids) }, `→ Verschieben (${fsUids.length})`));
     if (S.picking && S.picked.size) acts.push(h('button', { class: 'btn sm', title: 'Komponist, Quelle und Rechte für alle ausgewählten Stücke setzen', onclick: () => bulkInfoDialog([...S.picked]) }, `✎ Angaben (${S.picked.size})`));
-    if (S.picking && S.picked.size && S.info.owner) {
-      const back = S.view.type === 'hidden';
-      acts.push(h('button', { class: 'btn sm', title: back ? 'Wieder in der App zeigen' : 'Nur in der App ausblenden – die Originale am PC bleiben',
-        onclick: () => hideItems([...S.picked], !back) }, `${back ? '👁 Wieder zeigen' : '🙈 Ausblenden'} (${S.picked.size})`));
-    }
     if (S.picking && fsUids.length) acts.push(h('button', { class: 'btn sm danger', title: 'Ausgewählte Stücke löschen', onclick: () => deleteItems(fsUids) }, `🗑 Löschen (${fsUids.length})`));
     if (!S.picking && items.length && S.view.type !== 'recent')
       acts.push(h('button', { class: 'btn sm quiet', title: 'Alle angezeigten Einträge in eine Mappe übernehmen', onclick: () => addToListDialog(items.map((i) => i.uid)) }, '+ Alle zur Mappe'));
@@ -848,7 +840,7 @@ async function deleteItems(uids) {
   const ups = uids.filter((u) => String(u).startsWith('up/')).length, pc = uids.length - ups;
   const ok = await dialog((done) => [h('h3', {}, uids.length === 1 ? 'Dieses Stück löschen?' : `${uids.length} Stücke löschen?`),
     ups ? h('p', {}, `${ups === 1 ? 'Eine hochgeladene Datei wird' : ups + ' hochgeladene Dateien werden'} vom Server gelöscht und aus allen Mappen entfernt. Das lässt sich nicht rückgängig machen.`) : null,
-    pc ? h('p', {}, `${pc === 1 ? 'Ein Stück stammt' : pc + ' Stücke stammen'} aus deiner Sammlung am PC: In der App ${pc === 1 ? 'ist es' : 'sind sie'} sofort weg (bis dahin unter „Ausgeblendet“ wieder holbar). Am PC ${pc === 1 ? 'kommt die Datei' : 'kommen die Dateien'} beim nächsten „Alles aktualisieren“ in den Ordner „_Papierkorb“ – endgültig gelöscht wird dort nichts.`) : null,
+    pc ? h('p', {}, `${pc === 1 ? 'Ein Stück stammt' : pc + ' Stücke stammen'} aus deiner Sammlung am PC: In der App ${pc === 1 ? 'ist es' : 'sind sie'} sofort weg. Am PC ${pc === 1 ? 'kommt die Datei' : 'kommen die Dateien'} beim nächsten „Alles aktualisieren“ in den Ordner „_Papierkorb“ – endgültig gelöscht wird dort nichts.`) : null,
     h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
       h('button', { class: 'btn primary danger', onclick: () => done(true) }, 'Löschen'))].filter(Boolean));
   if (!ok) return;
@@ -1042,7 +1034,7 @@ function rowNode(it, i, list) {
     ondblclick: () => !it.missing && openViewer(list || S.items, i),
   });
   // in einen Ordner ziehen (links im Baum, Ordnerzeile oder Pfad oben); ausgewählte gehen gemeinsam mit
-  if (!inList && canFs(it) && !['hidden', 'offline'].includes(S.view.type)) {
+  if (!inList && canFs(it) && S.view.type !== 'offline') {
     dragSource(row, () => ({ uids: S.picking && S.picked.has(it.uid) ? S.items.filter((i) => S.picked.has(i.uid) && canFs(i)).map((i) => i.uid) : [it.uid] }));
   }
   if (inList) {
@@ -1592,11 +1584,9 @@ async function openDetail(it) {
           toast(f.private ? 'Wieder für alle sichtbar' : '🔒 Jetzt privat');
           refresh(); openDetail(it);
         } }, f.private ? '🔓 Für alle sichtbar machen' : '🔒 Privat') : null,
-      canFs(f) && !f.hidden ? h('button', { class: 'btn', title: 'In einen anderen Ordner legen', onclick: () => moveDialog([f.uid]) }, '→ Verschieben') : null,
+      canFs(f) ? h('button', { class: 'btn', title: 'In einen anderen Ordner legen', onclick: () => moveDialog([f.uid]) }, '→ Verschieben') : null,
       f.can_delete ? h('button', { class: 'btn danger', title: 'Hochgeladene Datei vom Server löschen', onclick: () => deleteUpload(f) }, '🗑 Datei löschen') : null,
-      S.info.owner && !f.upload && canFs(f) && !f.hidden ? h('button', { class: 'btn danger', title: 'In der App sofort weg; am PC kommt die Datei in den Ordner „_Papierkorb“', onclick: () => deleteItems([f.uid]) }, '🗑 Löschen') : null,
-      S.info.owner && !f.upload ? h('button', { class: 'btn', title: f.hidden ? 'Wieder in der App zeigen' : 'Nur in der App ausblenden – das Original am PC bleibt',
-        onclick: () => hideItems([f.uid], !f.hidden) }, f.hidden ? '👁 Wieder zeigen' : '🙈 Ausblenden') : null),
+      S.info.owner && !f.upload && canFs(f) ? h('button', { class: 'btn danger', title: 'In der App sofort weg; am PC kommt die Datei in den Ordner „_Papierkorb“', onclick: () => deleteItems([f.uid]) }, '🗑 Löschen') : null),
     // gleich unter den Knöpfen: in welchen eigenen Mappen das Stück schon liegt
     h('div', { class: 'card' }, h('h3', {}, 'In meinen Mappen'),
       f.lists?.length ? h('ul', { class: 'linklist' }, ...f.lists.map((l) => h('li', {},
@@ -2045,20 +2035,6 @@ async function startUpload(files = [], opts = {}) {
   else if (S.view.type === 'uploads') refresh();
   else setView({ type: 'uploads' });
   if (r.items?.length === 1) openDetail(r.items[0]);
-}
-
-/** Stücke online ausblenden bzw. wieder zeigen (Originale am PC bleiben) */
-async function hideItems(uids, on) {
-  try {
-    const r = await api('hide', {}, { uids, on });
-    toast(on ? `${r.n} ausgeblendet – unter „Weiteres › Ausgeblendet“ wieder holbar` : `${r.n} wieder sichtbar`, 4000);
-    S.picking = false;
-    S.picked.clear();
-    closeDetail();
-    await loadInfo();
-    if (S.view.type === 'hidden' && !S.info.hidden_n) setView({ type: 'all' });
-    else S.view.type === 'list' ? showList() : refresh();
-  } catch (e) { toast(e.message); }
 }
 
 /** Komponist, Quelle, Rechte für viele Stücke auf einmal setzen (leer/„unverändert“ = nicht ändern) */

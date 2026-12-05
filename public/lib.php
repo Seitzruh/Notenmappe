@@ -109,7 +109,7 @@ function udb(): PDO
         // Recht „darf hochladen“: bisherige Benutzer behalten es (bis dahin durfte jeder hochladen)
         $uc = array_column($db->query('pragma table_info(users)')->fetchAll(), 'name');
         if (!in_array('upload', $uc, true)) $db->exec('alter table users add column upload int default 0; update users set upload=1');
-        // online ausgeblendete Stücke (Datei bleibt am PC/im Index) – Schlüssel: sha1 bzw. sha1#seite
+        // gelöschte Stücke der Sammlung, die am PC noch auf den Papierkorb warten – Schlüssel: sha1 bzw. sha1#seite
         $db->exec("create table if not exists hidden(key text primary key, uid text, title text, user text default '',
             at text default current_timestamp)");
         // privat: nur für den Besitzer und den, der es privat gestellt hat (key: 'f:<sha1>' Datei, 'd:<pfad>' Ordner)
@@ -126,6 +126,12 @@ function udb(): PDO
             src_folder text default '', dst text default '', name text default '', user text default '',
             at text default current_timestamp)");
         $db->exec('create table if not exists fs_state(key text primary key, value text)');
+        // „Ausblenden“ gibt es nicht mehr: früher nur ausgeblendete Stücke einmalig wieder zeigen.
+        // In hidden steht seither nur noch, was gelöscht ist und am PC noch auf den Papierkorb wartet.
+        if (!$db->query("select 1 from fs_state where key='hide_gone'")->fetchColumn()) {
+            $db->exec("delete from hidden where key not in (select key from fileops where kind='del');
+                insert or replace into fs_state(key, value) values('hide_gone', '1')");
+        }
         // selbst gewähltes Symbol je Hauptordner (= Kategorie), z. B. gs → 🪗
         $db->exec('create table if not exists folder_icons(path text primary key, icon text)');
         // eigene Merklisten je Benutzer: user = '' gehört dem Besitzer (erster Benutzer bzw. lokal)
@@ -448,7 +454,7 @@ function is_owner(): bool
     return !auth_enabled() || current_user() === owner_user();
 }
 
-/** online ausgeblendete Stücke: key => 1 */
+/** gelöschte, am PC noch nicht weggeräumte Stücke (in der App nicht mehr zu sehen): key => 1 */
 function hidden_keys(bool $reload = false): array
 {
     static $m = null;
