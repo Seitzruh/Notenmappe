@@ -123,7 +123,7 @@ async function boot() {
   q.addEventListener('input', debounce(() => {
     S.q = q.value.trim();
     // Suche bleibt in der gewählten Ansicht (Ordner samt Unterordnern, Mappe, Favoriten …) – erst „♫ Alle“ hebt das auf
-    if (S.q && ['tree', 'shares'].includes(S.view.type)) {
+    if (S.q && ['tree', 'shares', 'folders'].includes(S.view.type)) {
       S.view = { type: 'all' };
       history.replaceState(null, '', '#v=all');
       resetFilters();
@@ -260,17 +260,25 @@ const navClosed = new Set(JSON.parse(localStorage.getItem('nm.navClosed') || '[]
 const navOpened = new Set(JSON.parse(localStorage.getItem('nm.navOpened') || '[]'));
 const NAV_DEFAULT_CLOSED = new Set(['catinfo']);   // im Grundzustand zugeklappt
 const filledSources = () => S.info.sources.filter((s) => !s.alias && s.n > 0);
-function navSection(key, label, extra, items) {
+function navSection(key, label, extra, items, view = null) {
   const dflt = NAV_DEFAULT_CLOSED.has(key);
   const closed = dflt ? !navOpened.has(key) : navClosed.has(key);
+  const toggle = () => {
+    if (dflt) closed ? navOpened.add(key) : navOpened.delete(key);
+    else closed ? navClosed.delete(key) : navClosed.add(key);
+    localStorage.setItem('nm.navClosed', JSON.stringify([...navClosed]));
+    localStorage.setItem('nm.navOpened', JSON.stringify([...navOpened]));
+    renderNav();
+  };
+  // mit view: der Name öffnet die Ansicht (z. B. „Ordner“ → oberste Ebene), der Pfeil klappt auf und zu
+  const name = !view ? label : h('span', { class: 'nav-open' + (S.view.type === view.type ? ' on' : ''), title: label + ' anzeigen', onclick: (e) => {
+    e.stopPropagation();
+    if (closed) { dflt ? navOpened.add(key) : navClosed.delete(key); localStorage.setItem('nm.navClosed', JSON.stringify([...navClosed])); localStorage.setItem('nm.navOpened', JSON.stringify([...navOpened])); }
+    setView(view);
+  } }, label);
   return [
-    h('div', { class: 'nav-h fold' + (closed ? ' closed' : ''), role: 'button', title: closed ? 'Aufklappen' : 'Zuklappen', onclick: () => {
-      if (dflt) closed ? navOpened.add(key) : navOpened.delete(key);
-      else closed ? navClosed.delete(key) : navClosed.add(key);
-      localStorage.setItem('nm.navClosed', JSON.stringify([...navClosed]));
-      localStorage.setItem('nm.navOpened', JSON.stringify([...navOpened]));
-      renderNav();
-    } }, h('span', {}, (closed ? '▸ ' : '▾ ') + label), extra || null),
+    h('div', { class: 'nav-h fold' + (closed ? ' closed' : ''), role: 'button', title: closed ? 'Aufklappen' : 'Zuklappen', onclick: toggle },
+      h('span', {}, closed ? '▸ ' : '▾ ', name), extra || null),
     ...(closed ? [] : items),
   ];
 }
@@ -359,7 +367,7 @@ function renderNav() {
     ...(I.others_lists?.length ? navSection('others', 'Mappen der anderen', null,
       I.others_lists.map((l) => navItem(off.has(String(l.id)) ? '⬇' : '👤', `${l.name} (${l.owner})`, l.n, { type: 'list', id: String(l.id) }))) : []),
     ...navSection('folders', 'Ordner', I.can_upload ? h('button', { title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: (e) => { e.stopPropagation(); newSubfolder(''); } }, '+') : null,
-      [h('div', { class: 'tree', id: 'tree' })]),
+      [h('div', { class: 'tree', id: 'tree' })], { type: 'folders' }),
     ...navSection('more', 'Weiteres', null, [
       navItem('🔗', 'Freigaben', null, { type: 'shares' }),
       I.owner && I.hidden_n ? navItem('🙈', 'Ausgeblendet', I.hidden_n, { type: 'hidden' }) : null,
@@ -460,8 +468,26 @@ function searchParams() {
 /** Ordner wie im Datei-Explorer: ohne Suchtext nur die Stücke genau dieses Ordners, Unterordner als eigene Zeilen.
  *  Mit Suchtext wird der Ordner samt Unterordnern durchsucht. */
 const flatFolder = () => S.view.type === 'folder' && !!S.view.id && !S.q;
-const subFolders = () => !flatFolder() ? [] : (S.folders || []).filter((f) => f.parent === S.view.id)
-  .sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
+const subFolders = () => S.view.type === 'folders' ? (S.folders || []).filter((f) => !f.parent)   // oberste Ebene: Reihenfolge wie links
+  : !flatFolder() ? [] : (S.folders || []).filter((f) => f.parent === S.view.id)
+    .sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
+/** Zeichen „Ordner mit Pfeil nach oben“ vor „Ebene höher“ */
+function upIcon() {
+  const s = h('span', { class: 'up-ic' });
+  s.innerHTML = '<svg viewBox="0 0 24 20" width="20" height="17" aria-hidden="true"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h6l2 2.5h11A1.5 1.5 0 0 1 23 6v11.5a1.5 1.5 0 0 1-1.5 1.5h-19A1.5 1.5 0 0 1 1 17.5z" fill="#f5c84c" stroke="#c99a1e" stroke-width="1"/><path d="M17 15.5h-6.5V8.5M7.6 11.2l2.9-3.1 2.9 3.1" fill="none" stroke="#3a3a3a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  return s;
+}
+/** oberste Ebene der Ordner (Gitarre, Griffschrift …) – wie „Dieser PC“ im Datei-Explorer */
+async function showFolderRoot() {
+  if (!S.folders) { try { S.folders = await api('folders'); } catch (e) { return showError(e); } }
+  S.items = [];
+  S.total = 0;
+  S.listData = null;
+  S.offlineResult = false;
+  renderHead();
+  renderFilters();
+  renderRows();
+}
 
 // ---------------------------------------------------------------- Suchvorschläge
 // Unter dem Suchfeld: zuletzt gesuchte Begriffe (im Browser gemerkt) und passende Titel aus den Treffern
@@ -552,6 +578,7 @@ async function refresh(more = false) {
   if (v.type === 'list') return showList();
   if (v.type === 'shares') return showShares();
   if (v.type === 'tree') return showTreeView();
+  if (v.type === 'folders') return showFolderRoot();
   if (v.type === 'offline') return showOffline();
   const params = { ...searchParams(), limit: S.limit };
   if (flatFolder()) params.deep = '0';
@@ -591,6 +618,7 @@ function viewTitle() {
   if (v.type === 'folder') return v.id.split('/').slice(1).join(' › ') || (S.info.sources.find((s) => s.key === v.id)?.label ?? v.id);
   if (v.type === 'shares') return 'Freigaben';
   if (v.type === 'tree') return 'Struktur';
+  if (v.type === 'folders') return 'Ordner';
   if (v.type === 'offline') return 'Offline gespeichert';
   if (v.type === 'list') return S.listData?.list.name || 'Mappe';
   return '';
@@ -610,7 +638,7 @@ function renderHead() {
   renderFolderBar();
   const n = S.view.type === 'list' ? filteredListItems().length : S.total;
   const nSub = subFolders().length;
-  $('count').textContent = (nSub ? `${nSub} Ordner · ` : '') + (n === 1 ? '1 Eintrag' : `${n} Einträge`);
+  $('count').textContent = S.view.type === 'folders' ? `${nSub} Ordner` : (nSub ? `${nSub} Ordner · ` : '') + (n === 1 ? '1 Eintrag' : `${n} Einträge`);
   const acts = [];
   const items = currentItems();
   if (S.view.type === 'list') {
@@ -632,7 +660,7 @@ function renderHead() {
     );
   } else if (S.view.type === 'offline') {
     // Verwaltung steht in der Liste selbst
-  } else if (S.view.type !== 'shares' && S.view.type !== 'tree') {
+  } else if (!['shares', 'tree', 'folders'].includes(S.view.type)) {
     const flat = flatFolder();   // Ordner: offline immer samt Unterordnern
     if (canOffline() && !S.offlineResult && (S.total || nSub) && S.view.type !== 'hidden') {
       const key = viewPackKey();
@@ -691,11 +719,18 @@ function renderFolderBar() {
     $('viewHead').after(bar);
   }
   const v = S.view;
+  if (v.type === 'folders') {   // oberste Ebene: nur das Häuschen, keine „Ebene höher“
+    bar.hidden = false;
+    return bar.replaceChildren(...[
+      h('div', { class: 'crumbs' }, h('button', { class: 'crumb on', disabled: true }, '🏠 Alle')),
+      S.info.can_upload ? h('div', { class: 'crumbs' }, h('button', { class: 'btn sm', title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: () => newSubfolder('') }, '+ Hauptordner')) : null,
+    ].filter(Boolean));
+  }
   if (v.type !== 'folder' || !v.id) { bar.hidden = true; return bar.replaceChildren(); }
   bar.hidden = false;
   const parts = v.id.split('/');
   const srcLabel = S.info.sources.find((s) => s.key === parts[0])?.label || parts[0];
-  const crumbs = [h('button', { class: 'crumb', onclick: () => setView({ type: 'all' }) }, '🏠 Alle')];
+  const crumbs = [h('button', { class: 'crumb', title: 'Oberste Ebene: alle Ordner', onclick: () => setView({ type: 'folders' }) }, '🏠 Alle')];
   parts.forEach((name, i) => {
     const path = parts.slice(0, i + 1).join('/');
     const last = i === parts.length - 1;
@@ -707,9 +742,9 @@ function renderFolderBar() {
   const sub = parts.length > 1;   // Hauptordner (Kategorien) bleiben fest
   const empty = me && me.n === 0 && !(S.folders || []).some((f) => f.parent === v.id);
   const pend = S.info.fs_pending;
-  const up = parts.length > 1 ? { type: 'folder', id: parts.slice(0, -1).join('/') } : { type: 'all' };
+  const up = parts.length > 1 ? { type: 'folder', id: parts.slice(0, -1).join('/') } : { type: 'folders' };
   bar.replaceChildren(...[
-    h('div', { class: 'crumbs' }, h('button', { class: 'btn sm', title: 'Eine Ebene höher', onclick: () => setView(up) }, '⬆ Ebene höher'), ...crumbs),
+    h('div', { class: 'crumbs' }, h('button', { class: 'btn sm', title: 'Eine Ebene höher', onclick: () => setView(up) }, upIcon(), 'Ebene höher'), ...crumbs),
     h('div', { class: 'crumbs' },
       S.info.can_upload ? h('button', { class: 'btn sm', title: 'Noten in diesen Ordner hochladen', onclick: () => startUpload([], { folder: v.id }) }, '⤒ Hier hochladen') : null,
       S.info.can_upload ? h('button', { class: 'btn sm', title: 'Neuen Unterordner anlegen', onclick: () => newSubfolder(v.id) }, '+ Unterordner') : null,
@@ -847,7 +882,7 @@ async function deleteFolder(path) {
     try { S.folders = await api('folders'); } catch { S.folders = null; }
     await loadInfo();
     const up = parentOf(path);
-    setView(up ? { type: 'folder', id: up } : { type: 'all' });
+    setView(up ? { type: 'folder', id: up } : { type: 'folders' });
   } catch (e) { toast(e.message, 5000); }
 }
 
@@ -914,7 +949,7 @@ async function newSubfolder(parent) {
 function renderFilters() {
   const I = S.info;
   const box = $('filters');
-  if (S.view.type === 'shares' || S.view.type === 'tree' || S.view.type === 'offline') return box.replaceChildren();
+  if (['shares', 'tree', 'offline', 'folders'].includes(S.view.type)) return box.replaceChildren();
   const chip = (set, key, label, n) => h('button', {
     class: 'chip' + (set.has(key) ? ' on' : ''),
     onclick: () => { set.has(key) ? set.delete(key) : set.add(key); S.view.type === 'list' ? renderList() : refresh(); },
@@ -1077,11 +1112,11 @@ function renderRows() {
     const el = h('div', { class: 'row folder-row', title: 'Ordner öffnen', onclick: () => setView({ type: 'folder', id: f.path }) },
       h('div', { class: 'thumb' }, '📁'),
       h('div', { class: 'r-main' },
-        h('div', { class: 'r-title' }, f.name, f.private === 1 ? ' 🔒' : '')),
+        h('div', { class: 'r-title' }, f.parent ? f.name : srcLabel(f.src) || f.name, f.private === 1 ? ' 🔒' : '')),
       h('span', { class: 'fn' }, f.n === 1 ? '1 Eintrag' : `${f.n} Einträge`),
       h('span', { class: 'go' }, '›'));
     dropTarget(el, f.path);
-    if (S.info.owner) dragSource(el, () => ({ dir: f.path }));
+    if (S.info.owner && f.parent) dragSource(el, () => ({ dir: f.path }));
     return el;
   });
   if (!items.length && dirs.length) return res.replaceChildren(...dirs);
