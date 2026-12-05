@@ -722,7 +722,7 @@ function renderFolderBar() {
   if (v.type === 'folders') {   // oberste Ebene: nur das Häuschen, keine „Ebene höher“
     bar.hidden = false;
     return bar.replaceChildren(...[
-      h('div', { class: 'crumbs' }, h('button', { class: 'crumb on', disabled: true }, '🏠 Alle')),
+      h('div', { class: 'crumbs' }, h('button', { class: 'crumb on', disabled: true }, '🏠 Ordner')),
       S.info.can_upload ? h('div', { class: 'crumbs' }, h('button', { class: 'btn sm', title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: () => newSubfolder('') }, '+ Hauptordner')) : null,
     ].filter(Boolean));
   }
@@ -730,7 +730,7 @@ function renderFolderBar() {
   bar.hidden = false;
   const parts = v.id.split('/');
   const srcLabel = S.info.sources.find((s) => s.key === parts[0])?.label || parts[0];
-  const crumbs = [h('button', { class: 'crumb', title: 'Oberste Ebene: alle Ordner', onclick: () => setView({ type: 'folders' }) }, '🏠 Alle')];
+  const crumbs = [h('button', { class: 'crumb', title: 'Oberste Ebene: alle Ordner', onclick: () => setView({ type: 'folders' }) }, '🏠 Ordner')];
   parts.forEach((name, i) => {
     const path = parts.slice(0, i + 1).join('/');
     const last = i === parts.length - 1;
