@@ -355,13 +355,13 @@ function renderNav() {
     I.can_upload ? h('button', { class: 'btn primary upload-btn', onclick: () => startUpload() }, '⬆ Noten hochladen') : null,
     navItem('🔍', 'Suche', null, { type: 'all' }),
     navItem('♥', 'Favoriten', I.stars || null, { type: 'stars' }),
-    ...navSection('folders', 'Ordner', I.can_upload ? h('button', { title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: (e) => { e.stopPropagation(); newSubfolder(''); } }, '+') : null,
-      [h('div', { class: 'tree', id: 'tree' })], { type: 'folders' }),
     ...navSection('lists', 'Meine Mappen', h('button', { title: 'Neue Mappe', onclick: (e) => { e.stopPropagation(); newListDialog(); } }, '+'),
       I.lists.length ? listNavItems(I.lists, off)
         : [h('div', { class: 'nav-i off' }, h('span', { class: 'ic' }), h('span', { class: 'lbl' }, 'noch keine – mit + anlegen'))]),
     ...(I.others_lists?.length ? navSection('others', 'Mappen der anderen', null,
       I.others_lists.map((l) => navItem(off.has(String(l.id)) ? '⬇' : '👤', `${l.name} (${l.owner})`, l.n, { type: 'list', id: String(l.id) }))) : []),
+    ...navSection('folders', 'Ordner', I.can_upload ? h('button', { title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: (e) => { e.stopPropagation(); newSubfolder(''); } }, '+') : null,
+      [h('div', { class: 'tree', id: 'tree' })], { type: 'folders' }),
     ...navSection('more', 'Weiteres', null, [
       navItem('🔗', 'Freigaben', null, { type: 'shares' }),
       I.admin && I.auth ? h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); usersDialog(); } },
@@ -1362,7 +1362,8 @@ function aboutDialog() {
     SOURCE_URL !== ORIGIN_URL ? h('p', {}, 'Quellcode dieser Fassung: ', link(SOURCE_URL, SOURCE_URL.replace('https://', ''))) : null,
     h('p', {}, h('a', { class: 'btn', href: FEEDBACK_URL, target: '_blank', rel: 'noopener' }, '💡 Idee oder Fehler melden'),
       ' – in eigenen Worten, ohne Konto.'),
-    h('p', { class: 'hint' }, 'Die Lizenz gilt für das Programm, nicht für die Noten – die gehören ihren Rechteinhabern.'),
+    h('p', { class: 'hint' }, 'Die Lizenz gilt für das Programm, nicht für die Noten – die gehören ihren Rechteinhabern. '
+      + 'Für die gespeicherten Inhalte ist verantwortlich, wer diese Notenmappe betreibt – nicht die Urheber des Programms.'),
     h('div', { class: 'btns' }, h('button', { class: 'btn primary', onclick: () => done(null) }, 'Schließen')),
   ]);
 }

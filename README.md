@@ -95,7 +95,7 @@ am PC, übernimmt die Notenmappe deine Ordner so, wie sie dort sind. Alles Weite
 
 Kurz gesagt: **Ordner** sagen, wo etwas liegt. Die **Suche** findet es. **Mappen** sagen, wann du es spielst.
 
-Das Menü links folgt derselben Reihenfolge: Suche, Favoriten, Ordner, Meine Mappen. Unter „Weiteres“ stehen
+Das Menü links folgt derselben Reihenfolge: Suche, Favoriten, Meine Mappen, Ordner. Unter „Weiteres“ stehen
 Freigaben, Benutzer, Zuletzt geöffnet, Neu hochgeladen und Offline gespeichert. Am Tablet hochkant blendet sich das
 Menü aus, sobald die Eigenschaften eines Stücks aufgehen; mit ☰ holst du es zurück.
 
@@ -253,3 +253,8 @@ Die Lizenz gilt für den Programmcode, nicht für deine Noten. Die gehören weit
 
 Gekaufte Noten dürfen meist nicht vervielfältigt oder weitergegeben werden. Freigaben sind für die
 eigene Spielgruppe gedacht: Links mit Ablaufdatum, nichts öffentlich auffindbar.
+
+**Für die Inhalte ist verantwortlich, wer die Notenmappe betreibt.** Die Notenmappe ist nur das Programm.
+Welche Noten, Texte und Videos jemand in seiner eigenen Installation speichert, zeigt oder freigibt, entscheidet
+er selbst – und er muss selbst dafür sorgen, dass er das darf. Die Urheber des Programms kennen diese Inhalte
+nicht, haben keinen Zugriff darauf und haften nicht dafür.
