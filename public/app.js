@@ -125,7 +125,7 @@ async function boot() {
   q.addEventListener('input', debounce(() => {
     S.q = q.value.trim();
     // Suche bleibt in der gewählten Ansicht (Ordner samt Unterordnern, Mappe, Favoriten …) – erst „🔍 Alles durchsuchen“ hebt das auf
-    if (S.q && ['tree', 'shares', 'folders'].includes(S.view.type)) {
+    if (S.q && ['tree', 'shares', 'folders', 'trash'].includes(S.view.type)) {
       S.view = { type: 'all' };
       history.replaceState(null, '', '#v=all');
       resetFilters();
@@ -369,6 +369,7 @@ function renderNav() {
       navItem('🕘', 'Zuletzt geöffnet', null, { type: 'recent' }),
       I.uploads ? navItem('⬆', 'Neu hochgeladen', I.uploads, { type: 'uploads' }) : null,
       canOffline() ? navItem('📴', 'Offline gespeichert', packs().length || null, { type: 'offline' }) : null,
+      I.trash ? navItem('🗑', 'Papierkorb', I.trash, { type: 'trash' }) : null,   // nur wenn etwas darin liegt
       // Urheberangabe + Quellcode (AGPL-3.0, Zusatzbedingung 7(b) in NOTICE.md) – bei Weiterentwicklung erhalten
       h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); aboutDialog(); } },
         h('span', { class: 'ic' }, 'ⓘ'), h('span', { class: 'lbl' }, 'Über die Notenmappe')),
@@ -597,6 +598,7 @@ async function refresh(more = false) {
   if (v.type === 'tree') return showTreeView();
   if (v.type === 'folders') return showFolderRoot();
   if (v.type === 'offline') return showOffline();
+  if (v.type === 'trash') return showTrash();
   const params = { ...searchParams(), limit: S.limit };
   if (flatFolder()) params.deep = '0';
   const seq = (refresh.seq = (refresh.seq || 0) + 1);
@@ -636,6 +638,7 @@ function viewTitle() {
   if (v.type === 'tree') return 'Struktur';
   if (v.type === 'folders') return 'Ordner';
   if (v.type === 'offline') return 'Offline gespeichert';
+  if (v.type === 'trash') return 'Papierkorb';
   if (v.type === 'list') return S.listData?.list.name || 'Mappe';
   return '';
 }
@@ -676,7 +679,7 @@ function renderHead() {
     );
   } else if (S.view.type === 'offline') {
     // Verwaltung steht in der Liste selbst
-  } else if (!['shares', 'tree', 'folders'].includes(S.view.type)) {
+  } else if (!['shares', 'tree', 'folders', 'trash'].includes(S.view.type)) {
     const flat = flatFolder();   // Ordner: offline immer samt Unterordnern
     if (canOffline() && !S.offlineResult && (S.total || nSub)) {
       const key = viewPackKey();
@@ -839,17 +842,60 @@ async function moveDialog(uids) {
 async function deleteItems(uids) {
   const ups = uids.filter((u) => String(u).startsWith('up/')).length, pc = uids.length - ups;
   const ok = await dialog((done) => [h('h3', {}, uids.length === 1 ? 'Dieses Stück löschen?' : `${uids.length} Stücke löschen?`),
-    ups ? h('p', {}, `${ups === 1 ? 'Eine hochgeladene Datei wird' : ups + ' hochgeladene Dateien werden'} vom Server gelöscht und aus allen Mappen entfernt. Das lässt sich nicht rückgängig machen.`) : null,
-    pc ? h('p', {}, `${pc === 1 ? 'Ein Stück stammt' : pc + ' Stücke stammen'} aus deiner Sammlung am PC: In der App ${pc === 1 ? 'ist es' : 'sind sie'} sofort weg. Am PC ${pc === 1 ? 'kommt die Datei' : 'kommen die Dateien'} beim nächsten „Alles aktualisieren“ in den Ordner „_Papierkorb“ – endgültig gelöscht wird dort nichts.`) : null,
+    ups ? h('p', {}, `${ups === 1 ? 'Eine hochgeladene Datei kommt' : ups + ' hochgeladene Dateien kommen'} in den Papierkorb (links unter „Weiteres“). Dort ${ups === 1 ? 'lässt sie' : 'lassen sie'} sich ${trashDays()} Tage lang zurückholen, danach ${ups === 1 ? 'wird sie' : 'werden sie'} endgültig gelöscht.`) : null,
+    pc ? h('p', {}, `${pc === 1 ? 'Ein Stück stammt' : pc + ' Stücke stammen'} aus deiner Sammlung am PC: In der App ${pc === 1 ? 'ist es' : 'sind sie'} sofort weg und ${pc === 1 ? 'liegt' : 'liegen'} im Papierkorb (links unter „Weiteres“). Am PC ${pc === 1 ? 'kommt die Datei' : 'kommen die Dateien'} beim nächsten „Alles aktualisieren“ in den Ordner „_Papierkorb“ – endgültig gelöscht wird dort nichts.`) : null,
     h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
       h('button', { class: 'btn primary danger', onclick: () => done(true) }, 'Löschen'))].filter(Boolean));
   if (!ok) return;
   try {
     const r = await api('fs_delete', {}, { uids, from: flatFolder() ? S.view.id : '' });
-    toast(`${r.n} gelöscht` + (r.skipped ? ` · ${r.skipped} nicht möglich` : '') + pcNote(r.pc), 5000);
+    toast(`${r.n} in den Papierkorb gelegt` + (r.skipped ? ` · ${r.skipped} nicht möglich` : '') + pcNote(r.pc), 5000);
     closeDetail();
     await afterFs();
   } catch (e) { toast(e.message, 5000); }
+}
+
+// --------------------------------------------------------------- Papierkorb
+const trashDays = () => S.info.trash_days || 30;
+
+/** Ansicht „Papierkorb“: Gelöschtes zurückholen; Hochgeladenes lässt sich hier auch gleich endgültig löschen */
+async function showTrash() {
+  $('viewTitle').textContent = 'Papierkorb';
+  $('filters').replaceChildren();
+  $('viewActions').replaceChildren();
+  let list;
+  try { list = await api('trash'); } catch (e) { return showError(e); }
+  $('count').textContent = list.length === 1 ? '1 Stück' : `${list.length} Stücke`;
+  if (!list.length) return $('results').replaceChildren(h('div', { class: 'empty' }, 'Der Papierkorb ist leer.'));
+  const day = (x) => new Date(x.replace(' ', 'T') + 'Z').toLocaleDateString('de-AT');
+  const done = async (text) => { toast(text, 4000); await afterFs(); };
+  const hasPc = list.some((t) => t.pc), hasUp = list.some((t) => !t.pc);
+  $('results').replaceChildren(
+    h('p', { class: 'hint', style: 'margin:0 0 8px' }, [
+      hasUp ? `Hochgeladene Stücke bleiben ${trashDays()} Tage hier und werden danach endgültig gelöscht.` : null,
+      hasPc ? 'Stücke aus deiner Sammlung am PC lassen sich zurückholen, bis am PC das nächste Mal „Alles aktualisieren“ läuft – danach liegen sie dort im Ordner „_Papierkorb“.' : null,
+    ].filter(Boolean).join(' ')),
+    ...list.map((t) => h('div', { class: 'row', style: 'cursor:default' },
+      h('div', { class: 'thumb' }, t.kind === 'video' ? '▶' : t.kind === 'audio' ? '🎧' : '♫'),
+      h('div', { class: 'r-main' },
+        h('div', { class: 'r-title' }, t.title),
+        h('div', { class: 'r-sub' },
+          t.folder ? h('span', { class: 'badge' }, folderLabel(t.folder)) : null,
+          h('span', {}, `gelöscht am ${day(t.at)}` + (t.by && t.by !== S.info.ukey ? ` von ${t.by}` : '')),
+          h('span', {}, t.pc ? 'wartet auf „Alles aktualisieren“ am PC' : t.days_left === 1 ? 'wird morgen endgültig gelöscht' : `noch ${t.days_left} Tage`))),
+      h('button', { class: 'btn sm', title: 'Wieder an den alten Platz legen – auch in den Mappen ist es dann wieder da',
+        onclick: async () => {
+          try { await api('trash_restore', {}, { ids: [t.id] }); await done(`„${t.title}“ ist wieder da`); } catch (e) { toast(e.message, 5000); }
+        } }, '↩ Zurückholen'),
+      t.pc ? null : h('button', { class: 'btn sm danger', title: 'Gleich endgültig löschen – lässt sich nicht rückgängig machen',
+        onclick: async () => {
+          const ok = await dialog((fin) => [h('h3', {}, `„${t.title}“ endgültig löschen?`),
+            h('p', {}, 'Die Datei wird vom Server gelöscht und aus allen Mappen entfernt. Das lässt sich nicht rückgängig machen.'),
+            h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => fin(false) }, 'Abbrechen'),
+              h('button', { class: 'btn primary danger', onclick: () => fin(true) }, 'Endgültig löschen'))]);
+          if (!ok) return;
+          try { await api('trash_delete', {}, { ids: [t.id] }); await done('Endgültig gelöscht'); } catch (e) { toast(e.message, 5000); }
+        } }, 'Endgültig löschen'))));
 }
 
 async function dirOp(path, to) {
@@ -964,7 +1010,7 @@ async function newSubfolder(parent) {
 function renderFilters() {
   const I = S.info;
   const box = $('filters');
-  if (['shares', 'tree', 'offline', 'folders'].includes(S.view.type)) return box.replaceChildren();
+  if (['shares', 'tree', 'offline', 'folders', 'trash'].includes(S.view.type)) return box.replaceChildren();
   const chip = (set, key, label, n) => h('button', {
     class: 'chip' + (set.has(key) ? ' on' : ''),
     onclick: () => { set.has(key) ? set.delete(key) : set.add(key); S.view.type === 'list' ? renderList() : refresh(); },
@@ -1837,31 +1883,172 @@ async function shareDialog(file, list = null, folder = null, group = null) {
 async function showShares() {
   $('viewTitle').textContent = 'Freigaben';
   $('filters').replaceChildren();
-  $('viewActions').replaceChildren();
-  let list;
-  try { list = await api('shares'); } catch (e) { return showError(e); }
+  $('viewActions').replaceChildren(h('button', { class: 'btn sm', title: 'Feste Gruppe von Empfängern anlegen, z. B. deinen Chor – dann siehst du auf einen Blick, was die Gruppe bekommen hat',
+    onclick: () => groupDialog(null) }, '+ Gruppe'));
+  let list, groups;
+  try { [list, groups] = await Promise.all([api('shares'), api('share_groups')]); } catch (e) { return showError(e); }
   $('count').textContent = `${list.length} Links`;
-  if (!list.length) return $('results').replaceChildren(h('div', { class: 'empty' }, 'Noch keine Freigabe-Links. Über „🔗 Freigabe“ bei einem Stück, einer Mappe oder einem Ordner erstellen. Eine ganze Sammelmappe: links aufklappen, „Sammelmappe freigeben“.'));
-  $('results').replaceChildren(...list.map((s) => {
-    const url = new URL('share.html?t=' + s.token, location.href).href;
-    const expired = s.expires && new Date(s.expires.replace(' ', 'T') + 'Z') < new Date();
+  if (!list.length && !groups.length) return $('results').replaceChildren(h('div', { class: 'empty' }, 'Noch keine Freigabe-Links. Über „🔗 Freigabe“ bei einem Stück, einer Mappe oder einem Ordner erstellen. Eine ganze Sammelmappe: links aufklappen, „Sammelmappe freigeben“.'));
+  const left = (s) => (s.expires ? Math.ceil((new Date(s.expires.replace(' ', 'T') + 'Z') - Date.now()) / 86400000) : null);
+  const row = (s) => {
+    const url = shareUrl(s.token);
+    const d = left(s), expired = d !== null && d <= 0;
     return h('div', { class: 'row', style: 'cursor:default' },
       h('div', { class: 'thumb' }, s.kind === 'list' ? '☰' : s.kind === 'group' ? '📂' : s.kind === 'folder' ? '📁' : '♫'),
       h('div', { class: 'r-main' },
         h('div', { class: 'r-title' }, s.title, s.note ? h('span', { class: 'muted', style: 'font-weight:normal' }, ' – ' + s.note) : null),
         h('div', { class: 'r-sub' }, h('span', { class: 'badge' }, s.kind === 'list' ? 'Mappe' : s.kind === 'group' ? 'Sammelmappe' : s.kind === 'folder' ? 'Ordner' : 'Datei'),
-          h('span', {}, expired ? 'abgelaufen' : s.expires ? 'gültig bis ' + s.expires.slice(0, 10) : 'unbegrenzt'),
-          h('span', {}, `${s.hits}× geöffnet`),
-          s.recipients?.length ? h('span', { title: s.recipients.map((r) => r.n ? `${r.n} <${r.e}>` : r.e).join('\n') },
-            '✉ an ' + s.recipients.map((r) => r.n || r.e).join(', ')) : null)),
+          h('span', { class: expired || (d !== null && d <= 7) ? 'sh-soon' : '' },
+            expired ? 'abgelaufen' : d === null ? 'unbegrenzt' : d <= 7 ? (d === 1 ? 'läuft morgen ab' : `läuft in ${d} Tagen ab`) : 'gültig bis ' + fmtShareDate(s.expires)),
+          h('span', {}, `${s.hits}× geöffnet`))),
       h('button', { class: 'btn sm', onclick: async () => { await navigator.clipboard.writeText(url); toast('Link kopiert'); } }, 'Kopieren'),
-      expired ? null : h('button', { class: 'btn sm', title: 'Per E-Mail senden, Empfänger verwalten', onclick: async () => { await recipientsDialog(s); showShares(); } },
+      h('button', { class: 'btn sm', title: 'Länger gültig machen – der Link bleibt derselbe, niemand braucht einen neuen', onclick: () => extendShare(s) }, expired ? '⏳ Wieder gültig machen' : '⏳ Verlängern'),
+      expired ? null : h('button', { class: 'btn sm', title: 'Per E-Mail senden, Empfänger oder Gruppe eintragen', onclick: async () => { await recipientsDialog(s); showShares(); } },
         s.recipients?.length ? `✉ ${s.recipients.length}` : '✉ E-Mail'),
       h('button', { class: 'btn sm', title: 'Neuen Link erstellen – der bisherige funktioniert dann nicht mehr (z. B. wenn jemand die Gruppe verlassen hat)',
         onclick: async () => { await renewShare(s); showShares(); } }, '🔄 Neuer Link'),
       h('button', { class: 'btn sm', title: 'Bemerkung ändern', onclick: () => editShareNote(s) }, '✎ Bemerkung'),
       h('button', { class: 'btn sm danger', onclick: async () => { await api('share_delete', {}, { token: s.token }); showShares(); } }, 'Löschen'));
-  }));
+  };
+  const out = [];
+  // 1. Gruppen (z. B. der Chor)
+  for (const g of groups) {
+    const mine = list.filter((s) => s.rgroup === g.id);
+    const active = mine.filter((s) => !(left(s) !== null && left(s) <= 0));
+    out.push(h('div', { class: 'sh-head' },
+      h('span', {}, `👥 ${g.name}`),
+      h('span', { class: 'muted', title: g.members.map((r) => (r.n ? `${r.n} <${r.e}>` : r.e)).join('\n') }, g.members.length === 1 ? '1 Mitglied' : `${g.members.length} Mitglieder`),
+      h('span', { class: 'sp' }),
+      h('button', { class: 'btn sm', title: 'Mitglieder eintragen oder entfernen, Gruppe umbenennen', onclick: () => groupDialog(g, mine) }, '✎ Mitglieder'),
+      active.length && g.members.length ? h('button', { class: 'btn sm', title: 'Eine E-Mail mit allen gültigen Links dieser Gruppe', onclick: () => openGroupMail(g, active, g.members) }, '✉ Alle Links senden') : null));
+    if (mine.length) out.push(...mine.map(row));
+    else out.push(h('p', { class: 'hint', style: 'margin:0 0 6px' }, 'Noch nichts für diese Gruppe freigegeben. Bei einer Freigabe „✉ E-Mail“ antippen und dort die Gruppe wählen.'));
+  }
+  // 2. einzelne Personen (eine Freigabe an mehrere steht bei jeder)
+  const people = new Map();
+  for (const s of list) if (!s.rgroup) for (const r of s.recipients || []) {
+    const k = r.e.toLowerCase();
+    if (!people.has(k)) people.set(k, { ...r, shares: [] });
+    people.get(k).shares.push(s);
+  }
+  for (const pr of [...people.values()].sort((x, y) => (x.n || x.e).localeCompare(y.n || y.e, 'de'))) {
+    out.push(h('div', { class: 'sh-head' }, h('span', {}, `👤 ${pr.n || pr.e}`), pr.n ? h('span', { class: 'muted' }, pr.e) : null));
+    out.push(...pr.shares.map(row));
+  }
+  // 3. Links, bei denen niemand eingetragen ist
+  const rest = list.filter((s) => !s.rgroup && !(s.recipients || []).length);
+  if (rest.length) {
+    if (out.length) out.push(h('div', { class: 'sh-head' }, h('span', {}, 'Ohne eingetragene Empfänger')));
+    out.push(...rest.map(row));
+  }
+  $('results').replaceChildren(...out);
+}
+
+/** Freigabe länger gültig machen: der Link bleibt derselbe */
+async function extendShare(s) {
+  const days = await dialog((done) => [h('h3', {}, `„${s.title}“ verlängern`),
+    h('p', { class: 'hint' }, (s.expires ? `Bisher gültig bis ${fmtShareDate(s.expires)}.` : 'Bisher unbegrenzt gültig.') + ' Der Link bleibt derselbe – niemand braucht einen neuen.'),
+    h('div', { class: 'pick' },
+      ...[[1, '1 Tag'], [2, '2 Tage'], [7, '7 Tage'], [30, '30 Tage'], [365, '1 Jahr']].map(([n, l]) => h('button', { class: 'btn', onclick: () => done(n) }, `Ab heute noch ${l}`)),
+      h('button', { class: 'btn', onclick: () => done(0) }, 'Unbegrenzt')),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'))]);
+  if (days === null || days === undefined) return;
+  try {
+    const r = await api('share_extend', {}, { token: s.token, days });
+    toast(r.expires ? `Gültig bis ${fmtShareDate(r.expires)}` : 'Jetzt unbegrenzt gültig');
+    showShares();
+  } catch (e) { toast(e.message); }
+}
+
+// --------------------------------------------------------------- Empfänger-Gruppen (z. B. der Chor)
+// Eine Gruppe hat feste Mitglieder (Name, E-Mail). Freigaben an die Gruppe stehen in der Übersicht zusammen.
+// Verlässt jemand die Gruppe, werden alle Links der Gruppe erneuert und an die Verbleibenden geschickt.
+
+/** Eingabezeilen Name + E-Mail (für Gruppen); liefert { el, rows, valid } */
+function memberRows(start) {
+  const rows = start.map((r) => ({ ...r }));
+  if (!rows.length) rows.push({ n: '', e: '' });
+  const box = h('div', { class: 'rcp-rows' });
+  const valid = (r) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((r.e || '').trim());
+  const draw = () => {
+    box.replaceChildren(...rows.map((r, i) => h('div', { class: 'rcp-row' },
+      h('input', { type: 'text', value: r.n || '', placeholder: 'Name', oninput: (e) => { r.n = e.target.value; } }),
+      h('input', { type: 'email', value: r.e || '', placeholder: 'E-Mail-Adresse', oninput: (e) => { r.e = e.target.value; } }),
+      h('button', { class: 'icon-btn', title: 'Entfernen', onclick: () => { rows.splice(i, 1); draw(); } }, '✕'))));
+  };
+  draw();
+  const add = h('button', { class: 'btn sm', onclick: () => { rows.push({ n: '', e: '' }); draw(); box.lastChild?.querySelector('input')?.focus(); } }, '+ weitere Person');
+  return { el: [box, add], rows, valid };
+}
+
+/** Gruppe anlegen oder ändern. shares: Freigaben der Gruppe (für „neue Links“, wenn jemand ausscheidet) */
+async function groupDialog(g, shares = []) {
+  const before = g ? g.members : [];
+  const res = await dialog((done) => {
+    const name = h('input', { type: 'text', maxlength: 60, value: g?.name || '', placeholder: 'Name der Gruppe, z. B. Kirchenchor' });
+    const m = memberRows(before);
+    const save = () => {
+      if (!name.value.trim()) { name.focus(); return toast('Bitte einen Namen für die Gruppe angeben'); }
+      done({ name: name.value.trim(), members: m.rows.filter(m.valid).map(({ n, e }) => ({ n: (n || '').trim(), e: e.trim() })) });
+    };
+    if (!g) setTimeout(() => name.focus(), 50);
+    return [h('h3', {}, g ? `Gruppe „${g.name}“` : 'Neue Gruppe'),
+      h('p', { class: 'hint' }, 'Wer gehört dazu? Die Adressen siehst nur du. Freigaben an die Gruppe gehen an alle, die hier stehen.'),
+      name, ...m.el,
+      h('div', { class: 'btns rcp-acts' },
+        g ? h('button', { class: 'btn danger', style: 'margin-right:auto', onclick: () => done('delete') }, 'Gruppe löschen') : null,
+        h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: save }, 'Speichern'))];
+  });
+  if (!res) return null;
+  try {
+    if (res === 'delete') {
+      const ok = await dialog((done) => [h('h3', {}, `Gruppe „${g.name}“ löschen?`),
+        h('p', {}, 'Die Freigaben und ihre Links bleiben bestehen. Die bisherigen Mitglieder bleiben bei jeder Freigabe als Empfänger eingetragen.'),
+        h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
+          h('button', { class: 'btn primary danger', onclick: () => done(true) }, 'Löschen'))]);
+      if (!ok) return null;
+      await api('share_group_delete', {}, { id: g.id });
+      toast('Gruppe gelöscht');
+      if (S.view.type === 'shares') showShares();
+      return null;
+    }
+    const saved = await api('share_group_save', {}, { id: g?.id || 0, ...res });
+    toast('Gruppe gespeichert');
+    await groupFollowUp(saved, before, shares);
+    if (S.view.type === 'shares') showShares();
+    return saved;
+  } catch (e) { toast(e.message, 5000); return null; }
+}
+
+/** Nach dem Ändern der Mitglieder: Ausgeschiedene aussperren (neue Links an alle) bzw. Neuen die Links schicken */
+async function groupFollowUp(g, before, shares) {
+  const has = (lst, r) => lst.some((x) => x.e.toLowerCase() === r.e.toLowerCase());
+  const removed = before.filter((r) => !has(g.members, r));
+  const fresh = g.members.filter((r) => !has(before, r));
+  const active = shares.filter((s) => !s.expires || new Date(s.expires.replace(' ', 'T') + 'Z') > new Date());
+  if (!active.length || (!removed.length && !fresh.length)) return;
+  const nL = active.length === 1 ? 'die eine Freigabe' : `alle ${active.length} Freigaben`;
+  const act = await dialog((done) => [h('h3', {}, removed.length ? 'Ausgeschieden – Links sperren?' : 'Neue Mitglieder'),
+    removed.length ? h('p', {}, `Entfernt: ${removed.map((r) => r.n || r.e).join(', ')}. Die bisherigen Links funktionieren bei ihnen weiter, bis du sie erneuerst. Mit „Neue Links“ werden für ${nL} dieser Gruppe neue Links erstellt, die alten gesperrt und die neuen an alle Verbleibenden geschickt.`)
+      : h('p', {}, `Neu dabei: ${fresh.map((r) => r.n || r.e).join(', ')}. Soll ${fresh.length === 1 ? 'die Person' : 'jede dieser Personen'} eine E-Mail mit den Links für ${nL} dieser Gruppe bekommen?`),
+    h('div', { class: 'btns rcp-acts' },
+      h('button', { class: 'btn', onclick: () => done(null) }, 'Später'),
+      removed.length ? h('button', { class: 'btn primary', onclick: () => done('renew') }, `🔄 Neue Links an alle (${g.members.length})`)
+        : h('button', { class: 'btn primary', onclick: () => done('fresh') }, `✉ An die Neuen senden (${fresh.length})`))]);
+  if (act === 'renew') {
+    const renewed = await api('share_group_renew', {}, { id: g.id });
+    toast('Alte Links gesperrt, neue erstellt');
+    if (g.members.length && renewed.length) openGroupMail(g, renewed, g.members);
+  } else if (act === 'fresh') openGroupMail(g, active, fresh);
+}
+
+/** Eine E-Mail mit allen Links der Gruppe */
+function openGroupMail(g, shares, recips) {
+  const body = ['Servus,', '', `hier sind die Noten für „${g.name}“ aus meiner Notenmappe:`, '',
+    ...shares.flatMap((s) => [s.title + (s.expires ? ` (gültig bis ${fmtShareDate(s.expires)})` : ''), shareUrl(s.token), '']),
+    'Du brauchst dafür kein Konto und musst nichts installieren.', '', 'Viele Grüße'].join('\n');
+  openMail(recips, 'Noten: ' + g.name, body);
 }
 
 /** Bemerkung einer Freigabe ändern (z. B. „für Franz“) */
@@ -1897,11 +2084,15 @@ function shareMailText(s, url) {
 
 /** Mailprogramm mit fertigem Text öffnen; mehrere Empfänger im BCC (keiner sieht die Adressen der anderen) */
 function openShareMail(recips, s, url) {
+  openMail(recips, 'Noten: ' + s.title, shareMailText(s, url));
+}
+
+function openMail(recips, subject, body) {
   // Trennzeichen: Outlook unter Windows will „;“, die meisten anderen Mailprogramme (iPhone, Android) „,“
   const sep = /Windows/i.test(navigator.userAgent) ? ';' : ',';
   const adr = recips.map((r) => encodeURIComponent(r.e)).join(sep);
-  const q = [recips.length > 1 ? 'bcc=' + adr : '', 'subject=' + encodeURIComponent('Noten: ' + s.title),
-    'body=' + encodeURIComponent(shareMailText(s, url))].filter(Boolean).join('&');
+  const q = [recips.length > 1 ? 'bcc=' + adr : '', 'subject=' + encodeURIComponent(subject),
+    'body=' + encodeURIComponent(body)].filter(Boolean).join('&');
   location.href = 'mailto:' + (recips.length === 1 ? adr : '') + '?' + q;
   toast(recips.length ? 'Dein Mailprogramm öffnet sich – dort nur noch auf „Senden“ tippen.'
     : 'Dein Mailprogramm öffnet sich – dort Empfänger eintragen und senden.', 5000);
@@ -1909,7 +2100,11 @@ function openShareMail(recips, s, url) {
 
 /** Empfänger eines Links verwalten und per E-Mail senden. s: { token, kind, title, expires, recipients } */
 async function recipientsDialog(s) {
-  const before = (s.recipients || []).map((r) => ({ ...r }));
+  let groups = [];
+  try { groups = await api('share_groups'); } catch { /* ohne Gruppen weiter */ }
+  let gid = s.rgroup || 0;                       // gewählte Gruppe (0 = einzelne Personen)
+  const grp = () => groups.find((g) => g.id === gid);
+  const before = s.rgroup ? [] : (s.recipients || []).map((r) => ({ ...r }));
   let rows = before.map((r) => ({ ...r, old: true }));
   let known = [];
   try {   // frühere Empfänger aus allen Freigaben als Vorschläge
@@ -1936,6 +2131,19 @@ async function recipientsDialog(s) {
       drawActs();
     };
     const drawActs = () => {
+      const g = grp();
+      single.hidden = !!g;
+      gInfo.hidden = !g;
+      if (g) {   // an eine Gruppe: Empfänger sind ihre Mitglieder
+        gInfo.textContent = g.members.length ? `${g.members.length === 1 ? '1 Mitglied' : g.members.length + ' Mitglieder'}: ${g.members.map((r) => r.n || r.e).join(', ')}`
+          : 'Diese Gruppe hat noch keine Mitglieder – unter „Freigaben“ bei der Gruppe „✎ Mitglieder“ antippen.';
+        warn.hidden = true;
+        return acts.replaceChildren(...[
+          h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
+          h('button', { class: 'btn', onclick: () => done({ how: 'gsave', g }) }, 'Nur speichern'),
+          g.members.length ? h('button', { class: 'btn primary', onclick: () => done({ how: 'gall', g }) }, `✉ An die Gruppe senden (${g.members.length})`) : null,
+        ].filter(Boolean));
+      }
       const ok = rows.filter(valid);
       const fresh = ok.filter((r) => !r.old);
       const removed = before.filter((b) => !rows.some((r) => r.old && r.e === b.e));
@@ -1953,19 +2161,37 @@ async function recipientsDialog(s) {
     };
     const warn = h('p', { class: 'warn', hidden: true });
     if (!rows.length) rows.push({ n: '', e: '' });
-    draw();
-    return [
-      h('h3', {}, `„${s.title}“ per E-Mail senden`),
+    const pick = h('select', { onchange: () => { gid = +pick.value; drawActs(); } },
+      h('option', { value: 0 }, 'Einzelne Personen'), ...groups.map((g) => h('option', { value: g.id }, `👥 Gruppe: ${g.name}`)));
+    pick.value = String(gid);
+    const gInfo = h('p', { class: 'hint', hidden: true });
+    const single = h('div', {});
+    single.append(
       h('p', { class: 'hint' }, 'Freiwillig: Trägst du hier ein, wer den Link bekommt, merkt sich die App das. Verlässt jemand die Gruppe, entfernst du ihn mit ✕ und schickst allen anderen einen neuen Link. Ohne Eintrag wählst du die Empfänger einfach im Mailprogramm.'),
       box,
       h('datalist', { id: 'dl-rcp' }, ...known.map((k) => h('option', { value: k.e }, k.n))),
-      h('button', { class: 'btn sm', onclick: () => { rows.push({ n: '', e: '' }); draw(); box.lastChild?.querySelector('input')?.focus(); } }, '+ weitere Person'),
+      h('button', { class: 'btn sm', onclick: () => { rows.push({ n: '', e: '' }); draw(); box.lastChild?.querySelector('input')?.focus(); } }, '+ weitere Person'));
+    draw();
+    return [
+      h('h3', {}, `„${s.title}“ per E-Mail senden`),
+      groups.length ? h('label', {}, 'Für wen?') : null,
+      groups.length ? pick : null,
+      gInfo,
+      single,
       warn,
       h('p', { class: 'hint' }, 'Die Mail schreibt dein eigenes Mailprogramm. Bei mehreren Empfängern stehen sie im BCC und sehen die Adressen der anderen nicht.'),
       acts,
     ].filter(Boolean);
   });
   if (!res) return null;
+  if (res.how === 'gsave' || res.how === 'gall') {
+    try {
+      Object.assign(s, await api('share_set_group', {}, { token: s.token, group: res.g.id }));
+      if (res.how === 'gsave') toast(`Freigabe gehört jetzt zur Gruppe „${res.g.name}“`);
+      else openShareMail(s.recipients, s, shareUrl(s.token));
+    } catch (e) { toast(e.message); }
+    return s;
+  }
   const list = res.ok.map(({ n, e }) => ({ n: (n || '').trim(), e: e.trim() }));
   try {
     if (res.how === 'renew') {
@@ -1976,6 +2202,7 @@ async function recipientsDialog(s) {
     if (res.how === 'blank') { openShareMail([], s, shareUrl(s.token)); return s; }
     const r = await api('share_recipients', {}, { token: s.token, recipients: list });
     s.recipients = r.recipients;
+    s.rgroup = null;
     if (res.how === 'save') { toast('Empfänger gespeichert'); return s; }
     if (res.how === 'renew' && !r.recipients.length) { await linkDialog(s); return s; }   // niemand eingetragen: Link zum Weitergeben zeigen
     openShareMail(res.how === 'renew' ? r.recipients : res.to, s, shareUrl(s.token));
@@ -2074,12 +2301,12 @@ async function bulkInfoDialog(uids) {
 
 async function deleteUpload(f) {
   const ok = await dialog((done) => [h('h3', {}, `„${f.title}“ löschen?`),
-    h('p', {}, 'Die hochgeladene Datei wird vom Server gelöscht und aus allen Mappen entfernt.'),
+    h('p', {}, `Die Datei kommt in den Papierkorb (links unter „Weiteres“). Dort lässt sie sich ${trashDays()} Tage lang zurückholen, danach wird sie endgültig gelöscht.`),
     h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
       h('button', { class: 'btn primary danger', onclick: () => done(true) }, 'Löschen'))]);
   if (!ok) return;
   await api('upload_delete', {}, { uid: f.uid });
-  toast('Gelöscht');
+  toast('In den Papierkorb gelegt');
   hideDetail();
   await loadInfo();
   refresh();

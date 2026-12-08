@@ -142,6 +142,9 @@ def local_listing(ziel, with_userdb: bool, probe=False):
     if (DATA / 'index.db').exists():
         checkpoint(DATA / 'index.db')
         m['_data/index.db'] = DATA / 'index.db'
+    # Zuordnung alt → neu für am PC umgewandelte Bilder (indexer/png_zu_jpg.py); der Server hängt damit Mappen usw. um
+    if (DATA / 'png_umwandlung.json').exists():
+        m['_data/umwandlung.json'] = DATA / 'png_umwandlung.json'
     if with_userdb and (DATA / 'user.db').exists():
         checkpoint(DATA / 'user.db')
         m['_data/user.db'] = DATA / 'user.db'

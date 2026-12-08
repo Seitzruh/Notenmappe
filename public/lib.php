@@ -102,6 +102,8 @@ function udb(): PDO
         if (!in_array('folder', $ucols, true)) $db->exec("alter table uploads add column folder text default ''");
         // wer hochgeladen hat (ukey: '' = Besitzer; ältere Uploads gelten als vom Besitzer)
         if (!in_array('user', $ucols, true)) $db->exec("alter table uploads add column user text default ''");
+        // Papierkorb: gelöschte Uploads bleiben TRASH_DAYS Tage liegen (deleted = Zeitpunkt, deleted_by = wer)
+        if (!in_array('deleted', $ucols, true)) $db->exec("alter table uploads add column deleted text; alter table uploads add column deleted_by text default ''");
         $db->exec('create table if not exists vfolders(path text primary key, created text default current_timestamp)');
         // Bewertungen je Benutzer (1–5 Sterne) für Dateien/Fassungen
         $db->exec('create table if not exists ratings(user text default \'\', key text, uid text, r int,
@@ -135,6 +137,9 @@ function udb(): PDO
             $db->exec("delete from hidden where key not in (select key from fileops where kind='del');
                 insert or replace into fs_state(key, value) values('hide_gone', '1')");
         }
+        // Empfänger-Gruppen für Freigaben, z. B. „Kirchenchor“ (members: JSON [{n: Name, e: E-Mail}]), je Benutzer
+        $db->exec("create table if not exists share_groups(id integer primary key, user text default '', name text,
+            members text default '[]', created text default current_timestamp)");
         // selbst gewähltes Symbol je Hauptordner (= Kategorie), z. B. gs → 🪗
         $db->exec('create table if not exists folder_icons(path text primary key, icon text)');
         // eigene Merklisten je Benutzer: user = '' gehört dem Besitzer (erster Benutzer bzw. lokal)
@@ -145,6 +150,8 @@ function udb(): PDO
             if ($t === 'shares' && !in_array('note', $c, true)) $db->exec("alter table shares add column note text default ''");
             // Empfänger eines Freigabe-Links (JSON [{n: Name, e: E-Mail}]) – nur für den Besitzer sichtbar
             if ($t === 'shares' && !in_array('recipients', $c, true)) $db->exec("alter table shares add column recipients text default '[]'");
+            // Freigabe an eine Empfänger-Gruppe (share_groups.id): Empfänger sind dann deren Mitglieder
+            if ($t === 'shares' && !in_array('rgroup', $c, true)) $db->exec('alter table shares add column rgroup int');
             // Sammelmappe: Mappen mit gleichem grp stehen links zusammen und lassen sich zuklappen ('' = keine)
             if ($t === 'lists' && !in_array('grp', $c, true)) $db->exec("alter table lists add column grp text default ''");
         }
@@ -209,6 +216,9 @@ function private_for_me(array $f): bool
 /** Quellen aus dem Index, deren Dateien auf diesem Server fehlen (z. B. Lernvideos am Webspace) – werden ausgeblendet */
 /** So viele Tage gilt ein Stück als „neu“ (Ansicht „Neu hochgeladen“). */
 const NEW_DAYS = 3;
+
+/** So viele Tage bleibt eine gelöschte hochgeladene Datei im Papierkorb, bevor sie endgültig gelöscht wird. */
+const TRASH_DAYS = 30;
 
 /** Am PC neu eingelesene Dateien der letzten Tage: sha1 => Zeitpunkt (Tabelle fresh fehlt in älteren Index-Dateien). */
 function fresh_shas(): array
@@ -821,6 +831,76 @@ function relink_moved(bool $dry = false): array
     if (!$dry) private_rules(true);
     $report['n'] = count($report['moved']);
     return $report;
+}
+
+/**
+ * Am PC umgewandelte Bilder (indexer/png_zu_jpg.py, z. B. PNG → JPG): Das neue Bild hat einen anderen Inhalt und
+ * damit einen anderen Schlüssel – relink_moved() findet es nicht. Die Zuordnung alt → neu liegt als
+ * umwandlung.json neben user.db (deploy/hochladen.py lädt sie hoch). Hier werden Mappen, Favoriten, Bewertungen,
+ * Notizen, Angaben, Privat-Einstellungen und Freigaben auf die neue Datei umgehängt.
+ * Angewendet wird ein Eintrag erst, wenn die neue Datei im Index steht und die alte dort fehlt; gelöscht wird nie.
+ */
+function relink_converted(): int
+{
+    $file = dirname((string)cfg('user_db')) . '/umwandlung.json';
+    if (!is_file($file)) return 0;
+    $U = udb();
+    $I = idx();
+    $U->exec('create table if not exists relink_state(key text primary key, value text)');
+    $stamp = filemtime($file) . '|' . filesize($file) . '|' . (string)$I->query("select value from meta where key='built_at'")->fetchColumn();
+    if ($U->query("select value from relink_state where key='conv'")->fetchColumn() === $stamp) return 0;
+    $map = json_decode((string)file_get_contents($file), true);
+    if (!is_array($map)) return 0;
+    $hasSha = $I->prepare('select 1 from files where sha1=? and parent is null limit 1');
+    $hasUid = $I->prepare('select 1 from files where uid=? limit 1');
+    $in = function (PDOStatement $q, string $v): bool { $q->execute([$v]); return (bool)$q->fetchColumn(); };
+    // [Tabelle, Spalte mit dem Pfad, Spalte mit dem Schlüssel]
+    $tables = [['overrides', 'uid', 'sha1'], ['pinfo', 'uid', 'sha1'], ['list_items', 'uid', 'sha1'], ['stars', 'uid', 'sha1'],
+        ['recent', 'uid', 'sha1'], ['notes', 'uid', 'sha1'], ['ratings', 'uid', 'key'], ['hidden', 'uid', 'key'], ['fileops', 'uid', 'key']];
+    $n = 0;
+    $U->beginTransaction();
+    try {
+        foreach ([true, false] as $byUid) {   // erst genau über den Pfad, dann der Rest über den Inhalt
+            foreach ($map as $m) {
+                $ou = (string)($m['old_uid'] ?? ''); $nu = (string)($m['new_uid'] ?? '');
+                $os = (string)($m['old_sha'] ?? ''); $ns = (string)($m['new_sha'] ?? '');
+                if ($ou === '' || $nu === '' || $os === '' || $ns === '' || !$in($hasSha, $ns)) continue;   // neue Datei noch nicht eingelesen
+                if ($byUid) {
+                    if ($in($hasUid, $ou)) continue;                                   // alte Datei liegt noch da
+                    foreach ($tables as [$t, $uc, $kc]) {
+                        $q = $U->prepare("update or ignore $t set $uc=?, $kc=? where $uc=?");
+                        $q->execute([$nu, $ns, $ou]);
+                        $n += $q->rowCount();
+                    }
+                    $q = $U->prepare('update or ignore merged set keeper_uid=?, sha1=? where keeper_uid=?');
+                    $q->execute([$nu, $ns, $ou]);
+                    $n += $q->rowCount();
+                    continue;
+                }
+                if ($in($hasSha, $os)) continue;                                       // gleicher Inhalt liegt woanders noch als alte Datei
+                foreach ($tables as [$t, $uc, $kc]) {
+                    $q = $U->prepare("update or ignore $t set $uc=?, $kc=? where $kc=?");
+                    $q->execute([$nu, $ns, $os]);
+                    $n += $q->rowCount();
+                }
+                foreach (['update or ignore merged set sha1=? where sha1=?' => [$ns, $os], 'update or ignore tocs set sha1=? where sha1=?' => [$ns, $os],
+                    'update or ignore private set key=? where key=?' => ['f:' . $ns, 'f:' . $os],
+                    "update shares set ref=? where kind='file' and ref=?" => [$ns, $os]] as $sql => $args) {
+                    $q = $U->prepare($sql);
+                    $q->execute($args);
+                    $n += $q->rowCount();
+                }
+                try { $U->prepare('update or ignore private_snap set sha1=? where sha1=?')->execute([$ns, $os]); } catch (Throwable $e) { /* Tabelle gibt es erst nach dem ersten relink_moved */ }
+            }
+        }
+        $U->prepare("insert or replace into relink_state(key, value) values('conv', ?)")->execute([$stamp]);
+        $U->commit();
+    } catch (Throwable $e) {
+        if ($U->inTransaction()) $U->rollBack();
+        throw $e;
+    }
+    if ($n) { private_rules(true); hidden_keys(true); error_log("relink_converted: $n Verweise umgehängt"); }
+    return $n;
 }
 
 /** Stempel für relink_if_needed: Index-Datei und Liste der privaten Ordner */

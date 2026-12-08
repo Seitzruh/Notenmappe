@@ -95,7 +95,9 @@ def main():
             (tmp / 'user.db-wal').unlink(missing_ok=True)
         c = sqlite3.connect(tmp / 'user.db')
         c.row_factory = sqlite3.Row
-        ups = c.execute('select * from uploads order by id').fetchall()
+        # was in der App im Papierkorb liegt, nicht holen (Spalte „deleted“ fehlt in älteren Datenbanken)
+        trash = any(r['name'] == 'deleted' for r in c.execute('pragma table_info(uploads)'))
+        ups = c.execute('select * from uploads' + (' where deleted is null' if trash else '') + ' order by id').fetchall()
         c.close()
         if not ups:
             print('Keine hochgeladenen Noten am Server.')

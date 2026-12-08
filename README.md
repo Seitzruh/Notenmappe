@@ -96,7 +96,7 @@ am PC, übernimmt die Notenmappe deine Ordner so, wie sie dort sind. Alles Weite
 Kurz gesagt: **Ordner** sagen, wo etwas liegt. Die **Suche** findet es. **Mappen** sagen, wann du es spielst.
 
 Das Menü links folgt derselben Reihenfolge: Suche, Favoriten, Meine Mappen, Ordner. Unter „Weiteres“ stehen
-Freigaben, Benutzer, Zuletzt geöffnet, Neu hochgeladen und Offline gespeichert. Am Tablet hochkant blendet sich das
+Freigaben, Benutzer, Zuletzt geöffnet, Neu hochgeladen, Offline gespeichert und der Papierkorb. Am Tablet hochkant blendet sich das
 Menü aus, sobald die Eigenschaften eines Stücks aufgehen; mit ☰ holst du es zurück.
 
 ## Was die App kann
@@ -114,7 +114,11 @@ Menü aus, sobald die Eigenschaften eines Stücks aufgehen; mit ☰ holst du es 
   verschieben und – wenn leer – löschen. In der App gilt das sofort. Stammt ein Stück aus der Sammlung am PC,
   zieht „Alles aktualisieren“ dort nach: Die Dateien werden genauso verschoben und umbenannt; Gelöschtes kommt
   in den Ordner `_Papierkorb` und wird nie endgültig gelöscht. Ein eigenes „Ausblenden“ gibt es nicht: Was weg soll,
-  wird gelöscht. Zurückholen geht am PC – die Datei aus `_Papierkorb` wieder an ihren Platz legen.
+  wird gelöscht.
+- **Papierkorb** (links unter „Weiteres“, sobald etwas darin liegt): Gelöschtes lässt sich mit „↩ Zurückholen“ wieder
+  an seinen Platz legen – auch in den Mappen ist es dann wieder da. Hochgeladene Stücke bleiben 30 Tage im Papierkorb
+  und werden danach endgültig gelöscht. Stücke aus der Sammlung am PC lassen sich zurückholen, bis dort das nächste
+  Mal „Alles aktualisieren“ läuft; danach liegt die Datei am PC im Ordner `_Papierkorb` und man legt sie von Hand zurück.
 - **Mappen**: Stücke zusammenstellen (z. B. für eine Probe) und per Ziehen (⋮⋮) sortieren. Favoriten markierst du mit einem Stern.
   Viele Mappen ordnest du in **Sammelmappen** (z. B. „Auftritte 2026“), die sich links auf- und zuklappen lassen.
   Bei jedem Stück siehst du, in welchen Mappen es schon liegt. Beim Ablegen ist die zuletzt benutzte Mappe gleich markiert.
@@ -145,6 +149,11 @@ Menü aus, sobald die Eigenschaften eines Stücks aufgehen; mit ☰ holst du es 
   Ein einzelnes Stück lässt sich dort auch direkt als Datei senden (WhatsApp, Mail …).
   Mitspieler sehen die Mappe in deiner Reihenfolge und können darin suchen, ohne Konto.
   Bei einer Sammelmappe wählen sie die Mappe.
+  Unter „Freigaben“ steht, wer was bekommen hat: zuerst deine **Gruppen** (z. B. „Kirchenchor“, mit „+ Gruppe“
+  anlegen und die Mitglieder eintragen), dann einzelne Personen, dann Links ohne eingetragene Empfänger.
+  Eine Freigabe ordnest du über „✉ E-Mail“ einer Gruppe zu. Was bald abläuft, ist rot markiert; „⏳ Verlängern“
+  macht den Link länger gültig, ohne dass jemand einen neuen braucht. Scheidet jemand aus der Gruppe aus, nimmst du
+  ihn bei „✎ Mitglieder“ heraus – die App bietet dann an, alle Links der Gruppe zu erneuern und den anderen zu schicken.
 - **Offline speichern**: Ein Stück, eine Mappe, ein Ordner oder gleich alles wird aufs Gerät geladen
   und klappt dann auch ohne Netz (vor großen Mengen kommt eine Warnung mit Größe und freiem Platz).
 - **Benutzer**: Der Besitzer legt Mitspieler mit eigenen Mappen und Rechten an (Hochladen, Mappen der anderen sehen).

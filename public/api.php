@@ -34,6 +34,10 @@ switch ($a) {
     case 'info':
         // Uploads, die inzwischen in der Sammlung am PC liegen, übernehmen (siehe adopt_uploads)
         try { adopt_uploads(); } catch (Throwable $e) { if (udb()->inTransaction()) udb()->rollBack(); error_log('adopt_uploads: ' . $e->getMessage()); }
+        // Papierkorb: was dort länger als TRASH_DAYS Tage liegt, endgültig löschen
+        try { trash_expire(); } catch (Throwable $e) { error_log('trash_expire: ' . $e->getMessage()); }
+        // am PC umgewandelte Bilder (PNG → JPG): Angaben an die neue Datei hängen (siehe relink_converted)
+        try { relink_converted(); } catch (Throwable $e) { error_log('relink_converted: ' . $e->getMessage()); }
         // am PC verschobene/umbenannte Dateien: Angaben an den neuen Pfad hängen (siehe relink_moved)
         try { relink_if_needed(); } catch (Throwable $e) { if (udb()->inTransaction()) udb()->rollBack(); error_log('relink_moved: ' . $e->getMessage()); }
         $meta = [];
@@ -109,6 +113,8 @@ switch ($a) {
             'can_upload' => user_can('upload'),
             'owner' => is_owner(),
             'fs_pending' => is_owner() ? fs_pending() : 0,
+            'trash' => trash_count(),                // Einträge im Papierkorb, die man selbst zurückholen darf
+            'trash_days' => TRASH_DAYS,
             'folder_icons' => (object)array_column($U->query('select path, icon from folder_icons')->fetchAll(), 'icon', 'path'),   // Änderungen an Ordnern/Stücken, die der PC noch nachziehen muss
             'authors' => pinfo_counts('author'),
             'psources' => pinfo_counts('source'),
@@ -192,6 +198,16 @@ switch ($a) {
 
     case 'fs_delete':
         json_out(fs_delete((array)$p('uids', []), clean_folder((string)$p('from', ''))));
+
+    // ----------------------------------------------------------- Papierkorb (ordnen.php)
+    case 'trash':
+        json_out(trash_list());
+
+    case 'trash_restore':
+        json_out(trash_restore((array)$p('ids', [])));
+
+    case 'trash_delete':
+        json_out(trash_delete((array)$p('ids', [])));
 
     // Symbol eines Hauptordners wählen ('' = wieder das vorgegebene)
     case 'folder_icon':
@@ -444,7 +460,7 @@ switch ($a) {
         $f = get_file_by($p('uid'), null);
         if (!$f || $f['src'] !== 'up') json_out(['error' => 'Nur hochgeladene Dateien können gelöscht werden'], 400);
         if (!can_delete_upload($f)) json_out(['error' => 'Löschen darf nur, wer die Datei hochgeladen hat'], 403);
-        fs_delete_upload($f);
+        fs_trash_upload($f);   // in den Papierkorb, endgültig erst nach TRASH_DAYS Tagen
         json_out(['ok' => true]);
 
     // ----------------------------------------------------------- Listen
@@ -635,46 +651,79 @@ switch ($a) {
                 $U->prepare("update shares set expires = case when cast(? as integer)>0 then max(expires, datetime('now', ?)) end where token=?")
                     ->execute([$days, "+$days days", $o['token']]);
             }
-            $e = $U->prepare('select expires, recipients from shares where token=?');
-            $e->execute([$o['token']]);
-            $row = $e->fetch();
-            json_out(['token' => $o['token'], 'url' => 'share.html?t=' . $o['token'], 'existing' => true,
-                'expires' => $row['expires'], 'recipients' => json_decode($row['recipients'] ?: '[]', true) ?: []]);
+            json_out(['url' => 'share.html?t=' . $o['token'], 'existing' => true] + share_out(share_own($o['token'])));
         }
         $token = rtrim(strtr(base64_encode(random_bytes(12)), '+/', '-_'), '=');
         $U->prepare("insert into shares(token, kind, ref, title, expires, user, note) values(?,?,?,?, case when cast(? as integer)>0 then datetime('now', ?) end, ?, ?)")
             ->execute([$token, $kind, $ref, $title, $days, "+$days days", ukey(), $note]);
-        $e = $U->prepare('select expires from shares where token=?');
-        $e->execute([$token]);
-        json_out(['token' => $token, 'url' => 'share.html?t=' . $token, 'expires' => $e->fetchColumn() ?: null, 'recipients' => []]);
+        json_out(['url' => 'share.html?t=' . $token] + share_out(share_own($token)));
 
     case 'share_recipients':
-        // Empfängerliste speichern (Name + E-Mail), nur eigene Freigaben
-        $rs = [];
-        foreach ((array)$p('recipients', []) as $r) {
-            $mail = mb_substr(trim((string)($r['e'] ?? '')), 0, 200);
-            $name = mb_substr(trim((string)($r['n'] ?? '')), 0, 100);
-            if ($mail === '' || !filter_var($mail, FILTER_VALIDATE_EMAIL)) continue;
-            $rs[strtolower($mail)] = ['n' => $name, 'e' => $mail];
-        }
-        $U->prepare('update shares set recipients=? where token=? and user=?')
-            ->execute([json_encode(array_values($rs), JSON_UNESCAPED_UNICODE), (string)$p('token'), ukey()]);
-        json_out(['ok' => true, 'recipients' => array_values($rs)]);
+        // Empfängerliste speichern (Name + E-Mail), nur eigene Freigaben; die Freigabe gehört damit zu keiner Gruppe mehr
+        $rs = clean_recipients($p('recipients', []));
+        $U->prepare('update shares set recipients=?, rgroup=null where token=? and user=?')
+            ->execute([json_encode($rs, JSON_UNESCAPED_UNICODE), (string)$p('token'), ukey()]);
+        json_out(['ok' => true, 'recipients' => $rs]);
 
     case 'share_renew':
         // Link erneuern: alter Link wird ungültig, neuer Link mit gleichem Inhalt, Ablauf, Bemerkung und Empfängern
-        $q = $U->prepare('select * from shares where token=? and user=?');
-        $q->execute([(string)$p('token'), ukey()]);
-        $o = $q->fetch();
+        $o = share_own((string)$p('token'));
         if (!$o) json_out(['error' => 'Freigabe nicht gefunden'], 404);
-        $token = rtrim(strtr(base64_encode(random_bytes(12)), '+/', '-_'), '=');
-        $U->beginTransaction();
-        $U->prepare('insert into shares(token, kind, ref, title, expires, user, note, recipients) values(?,?,?,?,?,?,?,?)')
-            ->execute([$token, $o['kind'], $o['ref'], $o['title'], $o['expires'], $o['user'], $o['note'], $o['recipients']]);
-        $U->prepare('delete from shares where token=?')->execute([$o['token']]);
-        $U->commit();
-        json_out(['token' => $token, 'url' => 'share.html?t=' . $token, 'expires' => $o['expires'],
-            'recipients' => json_decode($o['recipients'] ?: '[]', true) ?: []]);
+        $token = share_renew_row($o);
+        json_out(['url' => 'share.html?t=' . $token] + share_out(share_own($token)));
+
+    case 'share_extend':
+        // Ablauf neu setzen: ab heute so viele Tage (0 = unbegrenzt) – auch für schon abgelaufene Links
+        $days = max(0, min(3650, (int)$p('days', 30)));
+        if (!share_own((string)$p('token'))) json_out(['error' => 'Freigabe nicht gefunden'], 404);
+        $U->prepare("update shares set expires = case when cast(? as integer)>0 then datetime('now', ?) end where token=? and user=?")
+            ->execute([$days, "+$days days", (string)$p('token'), ukey()]);
+        json_out(share_out(share_own((string)$p('token'))));
+
+    // ----------------------------------------------------------- Empfänger-Gruppen (z. B. „Kirchenchor“)
+    case 'share_groups':
+        json_out(array_values(share_groups()));
+
+    case 'share_group_save':
+        $name = mb_substr(trim((string)$p('name', '')), 0, 60);
+        if ($name === '') json_out(['error' => 'Bitte einen Namen für die Gruppe angeben'], 400);
+        $members = json_encode(clean_recipients($p('members', [])), JSON_UNESCAPED_UNICODE);
+        $id = (int)$p('id', 0);
+        if ($id) {
+            if (!isset(share_groups()[$id])) json_out(['error' => 'Gruppe nicht gefunden'], 404);
+            $U->prepare('update share_groups set name=?, members=? where id=? and user=?')->execute([$name, $members, $id, ukey()]);
+        } else {
+            $U->prepare('insert into share_groups(user, name, members) values(?,?,?)')->execute([ukey(), $name, $members]);
+            $id = (int)$U->lastInsertId();
+        }
+        json_out(share_groups(true)[$id]);
+
+    case 'share_group_delete':
+        // Gruppe löschen: ihre Freigaben bleiben und behalten die bisherigen Mitglieder als eingetragene Empfänger
+        $g = share_groups()[(int)$p('id', 0)] ?? null;
+        if (!$g) json_out(['error' => 'Gruppe nicht gefunden'], 404);
+        $U->prepare('update shares set recipients=?, rgroup=null where rgroup=? and user=?')
+            ->execute([json_encode($g['members'], JSON_UNESCAPED_UNICODE), $g['id'], ukey()]);
+        $U->prepare('delete from share_groups where id=? and user=?')->execute([$g['id'], ukey()]);
+        json_out(['ok' => true]);
+
+    case 'share_set_group':
+        // Freigabe einer Gruppe zuordnen (deren Mitglieder sind dann die Empfänger)
+        $g = share_groups()[(int)$p('group', 0)] ?? null;
+        if (!$g) json_out(['error' => 'Gruppe nicht gefunden'], 404);
+        if (!share_own((string)$p('token'))) json_out(['error' => 'Freigabe nicht gefunden'], 404);
+        $U->prepare("update shares set rgroup=?, recipients='[]' where token=? and user=?")->execute([$g['id'], (string)$p('token'), ukey()]);
+        json_out(share_out(share_own((string)$p('token'))));
+
+    case 'share_group_renew':
+        // jemand hat die Gruppe verlassen: alle noch gültigen Links der Gruppe erneuern (die alten gehen dann nicht mehr)
+        $g = share_groups()[(int)$p('id', 0)] ?? null;
+        if (!$g) json_out(['error' => 'Gruppe nicht gefunden'], 404);
+        $q = $U->prepare("select * from shares where rgroup=? and user=? and (expires is null or expires > datetime('now')) order by created");
+        $q->execute([$g['id'], ukey()]);
+        $out = [];
+        foreach ($q->fetchAll() as $o) $out[] = share_out(share_own(share_renew_row($o)));
+        json_out($out);
 
     case 'share_note':
         $U->prepare('update shares set note=? where token=? and user=?')
@@ -684,7 +733,7 @@ switch ($a) {
     case 'shares':
         $q = $U->prepare('select * from shares where user=? order by created desc');
         $q->execute([ukey()]);
-        json_out(array_map(fn($r) => ['recipients' => json_decode($r['recipients'] ?? '[]', true) ?: []] + $r, $q->fetchAll()));
+        json_out(array_map('share_out', $q->fetchAll()));
 
     case 'share_delete':
         $U->prepare('delete from shares where token=? and user=?')->execute([(string)$p('token'), ukey()]);
@@ -695,6 +744,64 @@ switch ($a) {
 }
 
 // =============================================================== Funktionen
+
+/** Empfängerliste säubern: [{n: Name, e: E-Mail}], jede Adresse nur einmal */
+function clean_recipients($in): array
+{
+    $rs = [];
+    foreach ((array)$in as $r) {
+        if (!is_array($r)) continue;
+        $mail = mb_substr(trim((string)($r['e'] ?? '')), 0, 200);
+        $name = mb_substr(trim((string)($r['n'] ?? '')), 0, 100);
+        if ($mail === '' || !filter_var($mail, FILTER_VALIDATE_EMAIL)) continue;
+        $rs[strtolower($mail)] = ['n' => $name, 'e' => $mail];
+    }
+    return array_values($rs);
+}
+
+/** Empfänger-Gruppen des angemeldeten Benutzers: id => ['id', 'name', 'members' => [{n, e}]] */
+function share_groups(bool $reload = false): array
+{
+    static $g = null;
+    if ($g === null || $reload) {
+        $g = [];
+        $q = udb()->prepare('select id, name, members from share_groups where user=? order by name collate nocase, id');
+        $q->execute([ukey()]);
+        foreach ($q->fetchAll() as $r) {
+            $g[(int)$r['id']] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'members' => json_decode($r['members'] ?: '[]', true) ?: []];
+        }
+    }
+    return $g;
+}
+
+/** Eigene Freigabe zum Link (oder null) */
+function share_own(string $token): ?array
+{
+    $q = udb()->prepare('select * from shares where token=? and user=?');
+    $q->execute([$token, ukey()]);
+    return $q->fetch() ?: null;
+}
+
+/** Freigabe für die App: Empfänger sind die Mitglieder der Gruppe, sonst die beim Link eingetragenen */
+function share_out(array $r): array
+{
+    $g = !empty($r['rgroup']) ? (share_groups()[(int)$r['rgroup']] ?? null) : null;
+    return ['recipients' => $g ? $g['members'] : (json_decode($r['recipients'] ?? '[]', true) ?: []),
+        'rgroup' => $g ? $g['id'] : null] + $r;
+}
+
+/** Link erneuern: neuer Link mit gleichem Inhalt, Ablauf, Bemerkung, Empfängern und Gruppe – der alte geht nicht mehr */
+function share_renew_row(array $o): string
+{
+    $U = udb();
+    $token = rtrim(strtr(base64_encode(random_bytes(12)), '+/', '-_'), '=');
+    $U->beginTransaction();
+    $U->prepare('insert into shares(token, kind, ref, title, expires, user, note, recipients, rgroup) values(?,?,?,?,?,?,?,?,?)')
+        ->execute([$token, $o['kind'], $o['ref'], $o['title'], $o['expires'], $o['user'], $o['note'], $o['recipients'], $o['rgroup'] ?? null]);
+    $U->prepare('delete from shares where token=?')->execute([$o['token']]);
+    $U->commit();
+    return $token;
+}
 
 /**
  * Datei oder Stück in einem Heft finden.
@@ -1249,8 +1356,10 @@ function is_ad_page(string $nt): bool
 
 function lists_overview(): array
 {
-    $q = udb()->prepare('select l.id, l.name, l.pos, l.grp, count(i.id) n, sum(i.done) done
-        from lists l left join list_items i on i.list_id=l.id where l.user=? group by l.id order by l.pos, l.id');
+    $q = udb()->prepare("select l.id, l.name, l.pos, l.grp, count(i.id) n, sum(i.done) done
+        from lists l left join list_items i on i.list_id=l.id
+            and not exists(select 1 from uploads u where u.deleted is not null and i.uid = 'up/' || u.id)   -- nicht, was im Papierkorb liegt
+        where l.user=? group by l.id order by l.pos, l.id");
     $q->execute([ukey()]);
     return $q->fetchAll();
 }
@@ -1289,7 +1398,10 @@ function list_items(int $id): array
     $it = $U->prepare('select * from list_items where list_id=? order by pos, id');
     $it->execute([$id]);
     $items = [];
+    // hochgeladene Stücke im Papierkorb: nicht zeigen (der Eintrag bleibt, damit er nach dem Zurückholen wieder da ist)
+    $gone = array_fill_keys($U->query("select 'up/' || id from uploads where deleted is not null")->fetchAll(PDO::FETCH_COLUMN), 1);
     foreach ($it->fetchAll() as $row) {
+        if (isset($gone[(string)$row['uid']])) continue;
         if (str_starts_with((string)$row['uid'], 'text:')) {
             $items[] = ['title' => $row['title'], 'uid' => $row['uid'], 'sha1' => $row['uid'], 'key' => $row['uid'],
                 'kind' => 'text', 'textonly' => true, 'label' => 'ohne Noten', 'cat' => 'text', 'url' => null, 'thumb' => null,
@@ -1476,6 +1588,10 @@ function handle_upload(?string $assembled = null): array
     $target = !empty($meta['piece_uid']) ? get_file_by((string)$meta['piece_uid'], null) : null;
     $piece = $target ? piece_of($target) : piece_key($title);
 
+    // dieselbe Datei liegt noch im Papierkorb? Dann zurückholen statt doppelt speichern
+    $back = $U->prepare("update uploads set deleted=null, deleted_by='' where sha1=? and deleted is not null");
+    $back->execute([$sha]);
+    if ($back->rowCount()) upload_rows(true);
     // gleicher Inhalt schon vorhanden? Dann nicht doppelt speichern
     $exists = get_file_by(null, $sha);
     $linked = false;

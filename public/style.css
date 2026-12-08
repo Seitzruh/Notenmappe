@@ -465,6 +465,12 @@ a.nav-i { text-decoration: none; color: inherit; }
 .rcp-row { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: 6px; align-items: center; }
 @media (max-width: 520px) { .rcp-row { grid-template-columns: 1fr auto; } .rcp-row input[type=text] { grid-column: 1 / -1; } }
 .rcp-acts { flex-wrap: wrap; }
+/* Freigaben nach Gruppe und Person */
+.sh-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 18px 0 6px; font-weight: 600; }
+.sh-head:first-child { margin-top: 0; }
+.sh-head .muted { font-weight: normal; }
+.sh-head .sp { flex: 1; }
+.sh-soon { color: #b3261e; font-weight: 600; }
 /* Sammelmappen: eingerückte Mappen, aufklappbare Gruppe im Dialog „In eine Mappe legen“ */
 .nav-i.sub { padding-left: 34px; }
 .nav-i.sub.off { font-size: 13px; }

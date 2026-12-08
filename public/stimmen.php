@@ -129,7 +129,7 @@ function upload_rows(bool $reload = false): array
     static $rows = null;
     if ($rows !== null && !$reload) return $rows;
     $rows = [];
-    foreach (udb()->query('select * from uploads order by id') as $u) $rows[(int)$u['id']] = upload_row($u);
+    foreach (udb()->query('select * from uploads where deleted is null order by id') as $u) $rows[(int)$u['id']] = upload_row($u);   // ohne Papierkorb
     return $rows;
 }
 

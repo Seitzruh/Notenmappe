@@ -251,8 +251,9 @@ function fs_move(array $uids, string $to, string $from = ''): array
 }
 
 /**
- * Stücke löschen. Hochgeladenes wird wirklich gelöscht. Stücke aus der Sammlung am PC verschwinden in der App
- * sofort (ausgeblendet) und kommen am PC in den Ordner „_Papierkorb“ – endgültig gelöscht wird dort nie.
+ * Stücke löschen. Hochgeladenes kommt für TRASH_DAYS Tage in den Papierkorb der App (trash_*). Stücke aus der
+ * Sammlung am PC verschwinden in der App sofort (ausgeblendet) und kommen am PC in den Ordner „_Papierkorb“ –
+ * endgültig gelöscht wird dort nie; bis der PC nachgezogen hat, lassen sie sich in der App zurückholen.
  */
 function fs_delete(array $uids, string $from = ''): array
 {
@@ -271,7 +272,7 @@ function fs_delete(array $uids, string $from = ''): array
         }
         if ($f['src'] === 'up') {
             if (!can_delete_upload($f)) { $res['skipped']++; continue; }
-            fs_delete_upload($f);
+            fs_trash_upload($f);
             $res['n']++;
             continue;
         }
@@ -300,7 +301,7 @@ function fs_is_link(array $f, string $from): bool
     return $from !== '' && $f['folder'] !== $from && (bool)fs_links($f, $from);
 }
 
-/** Hochgeladene Datei samt Vorschaubild und Einträgen in Mappen entfernen */
+/** Hochgeladene Datei endgültig löschen: samt Vorschaubild und Einträgen in Mappen */
 function fs_delete_upload(array $f): void
 {
     $U = udb();
@@ -310,6 +311,108 @@ function fs_delete_upload(array $f): void
     $U->prepare('delete from list_items where uid=?')->execute([$f['uid']]);
     $U->prepare('delete from overrides where uid=?')->execute([$f['uid']]);
     $U->prepare('delete from pinfo where uid=?')->execute([$f['uid']]);
+    upload_rows(true);
+}
+
+// ------------------------------------------------------------------ Papierkorb
+// Hochgeladenes: Die Datei bleibt am Server liegen, der Eintrag ist nur als gelöscht markiert (uploads.deleted).
+// Damit bleiben Mappen, Favoriten, Angaben usw. erhalten und sind nach dem Zurückholen wieder da.
+// Stücke der Sammlung am PC: stehen in „hidden“, bis der PC sie in seinen Ordner „_Papierkorb“ gelegt hat.
+
+/** Hochgeladene Datei in den Papierkorb legen */
+function fs_trash_upload(array $f): void
+{
+    udb()->prepare("update uploads set deleted=datetime('now'), deleted_by=? where id=?")->execute([ukey(), $f['upload_id']]);
+    upload_rows(true);
+}
+
+/** Hochgeladene Dateien im Papierkorb (neueste zuerst), nur was der Benutzer selbst zurückholen darf */
+function trash_uploads(): array
+{
+    $out = [];
+    foreach (udb()->query('select * from uploads where deleted is not null order by deleted desc, id desc') as $u) {
+        $r = upload_row($u) + ['deleted' => (string)$u['deleted'], 'deleted_by' => (string)($u['deleted_by'] ?? '')];
+        if (can_delete_upload($r) && !private_for_me($r)) $out[] = $r;
+    }
+    return $out;
+}
+
+/** Inhalt des Papierkorbs für die App */
+function trash_list(): array
+{
+    $out = [];
+    foreach (trash_uploads() as $r) {
+        $left = (int)ceil(((strtotime($r['deleted'] . ' UTC') ?: time()) + TRASH_DAYS * 86400 - time()) / 86400);
+        $out[] = ['id' => $r['uid'], 'pc' => false, 'title' => $r['title'], 'kind' => $r['kind'], 'folder' => $r['folder'],
+            'at' => $r['deleted'], 'by' => $r['deleted_by'], 'size' => $r['size'], 'days_left' => max(1, $left)];
+    }
+    if (is_owner()) {
+        $q = udb()->query("select h.key, h.uid, h.title, h.user, h.at,
+            (select o.src_folder from fileops o where o.kind='del' and o.key=h.key order by o.id desc limit 1) folder from hidden h");
+        foreach ($q as $h) {
+            $out[] = ['id' => 'pc:' . $h['key'], 'pc' => true, 'title' => $h['title'] ?: basename((string)$h['uid']),
+                'kind' => '', 'folder' => (string)($h['folder'] ?? dirname((string)$h['uid'])), 'at' => (string)$h['at'], 'by' => (string)$h['user']];
+        }
+    }
+    usort($out, fn($a, $b) => strcmp($b['at'], $a['at']));
+    return $out;
+}
+
+/** Zahl der Einträge im Papierkorb (für das Menü) */
+function trash_count(): int
+{
+    return count(trash_uploads()) + (is_owner() ? (int)udb()->query('select count(*) from hidden')->fetchColumn() : 0);
+}
+
+/** Aus dem Papierkorb zurückholen. ids: 'up/<nr>' (Upload) oder 'pc:<schlüssel>' (Stück der Sammlung am PC) */
+function trash_restore(array $ids): array
+{
+    $U = udb();
+    $mine = array_column(trash_uploads(), null, 'uid');
+    $n = 0;
+    foreach ($ids as $id) {
+        $id = (string)$id;
+        if (isset($mine[$id])) {
+            $U->prepare("update uploads set deleted=null, deleted_by='' where id=?")->execute([$mine[$id]['upload_id']]);
+            $n++;
+        } elseif (str_starts_with($id, 'pc:') && is_owner()) {
+            // der PC hat noch nicht nachgezogen: Auftrag streichen, das Stück ist wieder zu sehen
+            $key = substr($id, 3);
+            $d = $U->prepare('delete from hidden where key=?');
+            $d->execute([$key]);
+            $U->prepare("delete from fileops where kind='del' and key=?")->execute([$key]);
+            $n += $d->rowCount();
+        }
+    }
+    upload_rows(true);
+    hidden_keys(true);
+    return ['ok' => true, 'n' => $n];
+}
+
+/** Hochgeladene Dateien aus dem Papierkorb gleich endgültig löschen */
+function trash_delete(array $ids): array
+{
+    $mine = array_column(trash_uploads(), null, 'uid');
+    $n = 0;
+    foreach ($ids as $id) {
+        if (!isset($mine[(string)$id])) continue;
+        fs_delete_upload($mine[(string)$id]);
+        $n++;
+    }
+    return ['ok' => true, 'n' => $n];
+}
+
+/** Was länger als TRASH_DAYS Tage im Papierkorb liegt, endgültig löschen (läuft beim Start der App – kein cron nötig) */
+function trash_expire(): int
+{
+    $q = udb()->prepare("select * from uploads where deleted is not null and deleted < datetime('now', ?)");
+    $q->execute(['-' . TRASH_DAYS . ' days']);
+    $n = 0;
+    foreach ($q->fetchAll() as $u) {
+        fs_delete_upload(upload_row($u));
+        $n++;
+    }
+    return $n;
 }
 
 /**
