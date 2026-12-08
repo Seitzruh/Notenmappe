@@ -1641,7 +1641,9 @@ async function openDetail(it) {
         : h('div', { class: 'hint' }, 'Noch in keiner Mappe.')),
     // gleich darunter: in welchem Ordner (bei gleichen Kopien: in welchen Ordnern) das Stück liegt
     f.folders?.length ? h('div', { class: 'card' }, h('h3', {}, f.folders.length > 1 ? `In ${f.folders.length} Ordnern` : 'Im Ordner'),
-      h('ul', { class: 'linklist' }, ...f.folders.map((x) => h('li', {}, h('button', { class: 'linkish', title: x.linked ? 'Frühere Kopie „' + x.name + '“ (gelöscht, hier verknüpft)' : 'Diesen Ordner öffnen', onclick: () => setView({ type: 'folder', id: x.folder }) }, (x.linked ? '↪ ' : '📁 ') + folderLabel(x.folder)))))) : null,
+      h('ul', { class: 'linklist' }, ...f.folders.map((x) => h('li', {}, h('button', { class: 'linkish', title: x.linked ? 'Frühere Kopie „' + x.name + '“ (gelöscht, hier verknüpft)' : 'Diesen Ordner öffnen', onclick: () => setView({ type: 'folder', id: x.folder }) }, (x.linked ? '↪ ' : '📁 ') + folderLabel(x.folder))))),
+      // Dateiname gleich beim Ordner – so sieht man, wie die Datei am PC heißt
+      f.name ? h('div', { style: 'font-size:12px;color:var(--muted);margin-top:6px;overflow-wrap:anywhere' }, 'Datei: ' + f.name) : null) : null,
     // Stimmen & Fassungen stehen vor den Angaben
     voicesCard(f),
     it.variants ? h('div', { class: 'card' }, h('h3', {}, `Varianten (${it.variants.length})`),
@@ -1660,7 +1662,7 @@ async function openDetail(it) {
     f.toc ? tocCard(f) : null,
     h('div', { class: 'card' }, h('h3', {}, 'Angaben', h('small', { class: 'hint', style: 'font-weight:400;margin-left:8px' }, 'direkt änderbar')), h('dl', { class: 'kv kv-edit' },
       ...inlineFields(f, it),
-      ...kv('Datei', f.name), ...kv('Größe', f.size ? fmtSize(f.size) + (f.pages ? ` · ${f.pages} Seite${f.pages > 1 ? 'n' : ''}` : '') : ''),
+      ...(f.folders?.length ? [] : kv('Datei', f.name)), ...kv('Größe', f.size ? fmtSize(f.size) + (f.pages ? ` · ${f.pages} Seite${f.pages > 1 ? 'n' : ''}` : '') : ''),
       ...kv('Geändert', f.mtime ? fmtDate(f.mtime) : ''),
       ...Object.entries(f.meta || {}).flatMap(([k, v]) => kv(k, v)))),
     // Notizzettel (z. B. Schlagmuster) – erscheint auch in der Anzeige über den Noten
