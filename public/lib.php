@@ -152,6 +152,17 @@ function udb(): PDO
             if ($t === 'shares' && !in_array('recipients', $c, true)) $db->exec("alter table shares add column recipients text default '[]'");
             // Freigabe an eine Empfänger-Gruppe (share_groups.id): Empfänger sind dann deren Mitglieder
             if ($t === 'shares' && !in_array('rgroup', $c, true)) $db->exec('alter table shares add column rgroup int');
+            // Für wen der Link ist (Name des Inhabers, E-Mail nicht nötig) – nur für den, der freigibt
+            if ($t === 'shares' && !in_array('holder', $c, true)) $db->exec("alter table shares add column holder text default ''");
+            // personalisierte Freigabe: Name/Gruppe, Bestellnummer, Zeitpunkt und Prüfcode stehen auf jeder Seite.
+            // pid = Ordner der gestempelten Kopien (bleibt beim Erneuern des Links), pat = Zeitpunkt (UTC)
+            if ($t === 'shares' && !in_array('pers', $c, true)) $db->exec("alter table shares add column pers int default 0;
+                alter table shares add column orderno text default ''; alter table shares add column pcode text default '';
+                alter table shares add column pid text default ''; alter table shares add column pat text");
+            // Mappen-Freigabe mit den Stimmen für andere Instrumente (alles, was zum selben Stück gehört)? Neu: nur auf Wunsch.
+            // Links von früher behalten ihr Verhalten (mit Stimmen), damit sich für Mitspieler nichts ändert.
+            if ($t === 'shares' && !in_array('voices', $c, true)) $db->exec("alter table shares add column voices int default 0;
+                update shares set voices=1 where kind in ('list', 'group')");
             // Sammelmappe: Mappen mit gleichem grp stehen links zusammen und lassen sich zuklappen ('' = keine)
             if ($t === 'lists' && !in_array('grp', $c, true)) $db->exec("alter table lists add column grp text default ''");
         }

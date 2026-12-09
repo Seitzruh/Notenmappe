@@ -354,17 +354,136 @@ function group_lists(string $grp, string $user): array
     return $q->fetchAll();
 }
 
-/** sha1 aller Dateien, die eine Mappen-Freigabe zeigen darf (alle Stimmen der Stücke) */
-function list_share_shas(int $listId): array
+/** sha1 aller Dateien, die eine Mappen-Freigabe zeigen darf ($voices: auch alle Stimmen der Stücke) */
+function list_share_shas(int $listId, bool $voices = true): array
 {
     $q = udb()->prepare('select uid, sha1 from list_items where list_id=?');
     $q->execute([$listId]);
     $out = [];
     foreach ($q->fetchAll() as $r) {
         $out[explode('#', (string)$r['sha1'])[0]] = 1;
+        if (!$voices) continue;
         $f = get_any_file((string)$r['uid']);
         if (!$f) continue;
         foreach (piece_rows(piece_of($f)) as $v) $out[$v['sha1']] = 1;
     }
     return $out;
+}
+
+// --------------------------------------------------------------- personalisierte Freigaben
+// Der Browser dessen, der freigibt, stempelt jede Datei (stempel.js) und lädt die Kopie hoch.
+// Der Link liefert dann nur diese Kopien aus, nie das Original.
+
+/**
+ * Alle Dateien, die eine Freigabe ausliefern darf: sha1 => Zeile der ganzen Datei (wie share_allows() in file.php).
+ * '_pages': null = die ganze Datei; sonst die Seiten (aufsteigend), wenn nur einzelne Stücke eines Hefts
+ * freigegeben sind – dann geht nicht das ganze Heft hinaus, sondern nur diese Seiten.
+ */
+function share_files(array $sh): array
+{
+    static $memo = [];
+    $mk = (string)($sh['token'] ?? '');
+    if ($mk !== '' && isset($memo[$mk])) return $memo[$mk];
+    $bySha = function (string $sha): ?array {
+        $q = idx()->prepare('select * from files where sha1=? and parent is null order by id limit 1');
+        $q->execute([$sha]);
+        return $q->fetch() ?: upload_by_sha($sha);
+    };
+    // Schlüssel sha1 oder sha1#seite (Stück in einem Heft) → Zeile
+    $byRef = function (string $ref) use ($bySha): ?array {
+        [$sha, $pg] = array_pad(explode('#', $ref, 2), 2, null);
+        $r = $bySha((string)$sha);
+        if (!$r || $pg === null) return $r;
+        $parts = heft_parts($r);
+        foreach ($parts as $x) if (($x['key'] ?? '') === $ref) return $x;
+        foreach ($parts as $x) if ((int)$x['page_from'] <= (int)$pg && (int)$pg <= (int)($x['page_to'] ?? $x['page_from'])) return $x;
+        return ['parent' => $r['uid'], 'page_from' => (int)$pg, 'page_to' => (int)$pg] + $r;   // Stück nicht mehr im Verzeichnis: nur diese Seite
+    };
+    $out = [];
+    $add = function (?array $r) use (&$out, $bySha) {
+        if (!$r) return;
+        $sha = (string)$r['sha1'];
+        $rng = !empty($r['parent']) && !empty($r['page_from']) ? [(int)$r['page_from'], max((int)$r['page_from'], (int)($r['page_to'] ?? 0))] : null;
+        if (!isset($out[$sha])) {
+            $base = empty($r['parent']) ? $r : $bySha($sha);
+            if (!$base) return;
+            $out[$sha] = $base + ['_pages' => $rng ? [$rng] : null];
+        } elseif ($rng === null) $out[$sha]['_pages'] = null;
+        elseif ($out[$sha]['_pages'] !== null) $out[$sha]['_pages'][] = $rng;
+    };
+    $voices = !empty($sh['voices']);
+    $addList = function (int $id) use ($add, $byRef, $voices) {
+        $q = udb()->prepare('select uid, sha1 from list_items where list_id=?');
+        $q->execute([$id]);
+        foreach ($q->fetchAll() as $it) {
+            if ((string)$it['uid'] === '') continue;   // Eintrag ohne Noten
+            $f = get_any_file((string)$it['uid']) ?? $byRef((string)$it['sha1']);
+            if (!$f) continue;
+            $add($f);
+            if ($voices) foreach (piece_rows(piece_of($f)) as $v) $add($v);   // auf Wunsch: alle Stimmen des Stücks
+        }
+    };
+    if ($sh['kind'] === 'file') $add($byRef((string)$sh['ref']));
+    elseif ($sh['kind'] === 'list') $addList((int)$sh['ref']);
+    elseif ($sh['kind'] === 'group') {
+        foreach (group_lists((string)$sh['ref'], (string)($sh['user'] ?? '')) as $l) $addList((int)$l['id']);
+    } elseif ($sh['kind'] === 'folder') {
+        foreach (folder_tree_files((string)$sh['ref'], (string)($sh['user'] ?? '')) as [$r]) $add($r);
+    }
+    // Seitenbereiche zu einer Seitenliste zusammenfassen; alle Seiten = ganze Datei
+    foreach ($out as $sha => $f) {
+        if ($f['_pages'] === null) continue;
+        $n = (int)($f['pages'] ?? 0);
+        $pl = [];
+        foreach ($f['_pages'] as [$a, $b]) for ($i = $a; $i <= $b && ($n < 1 || $i <= $n); $i++) $pl[$i] = 1;
+        ksort($pl);
+        $out[$sha]['_pages'] = ($n > 0 && count($pl) >= $n) || !$pl ? null : array_keys($pl);
+    }
+    if ($mk !== '') $memo[$mk] = $out;
+    return $out;
+}
+
+/** Dateiname der gestempelten Kopie: bei einzelnen Seiten eines Hefts hängt er von der Seitenauswahl ab */
+function stamp_name(array $f): ?string
+{
+    $se = stamp_ext((string)$f['ext']);
+    if ($se === null) return null;
+    $pl = $se === '.pdf' ? ($f['_pages'] ?? null) : null;
+    return $f['sha1'] . ($pl ? '_' . substr(sha1(implode(',', $pl)), 0, 10) : '') . $se;
+}
+
+/** Endung der gestempelten Kopie: PDF bleibt PDF, Bilder werden JPG; null = wird nicht personalisiert (Video, Ton …) */
+function stamp_ext(string $ext): ?string
+{
+    $ext = strtolower($ext);
+    if ($ext === '.pdf') return '.pdf';
+    return in_array($ext, ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.tif', '.tiff'], true) ? '.jpg' : null;
+}
+
+function stamp_dir(array $sh): string
+{
+    return upload_dir() . '/stamped/' . preg_replace('/[^0-9a-f]/', '', (string)$sh['pid']);
+}
+
+/** Gestempelte Kopie für eine personalisierte Freigabe: Pfad, false = noch nicht fertig (gesperrt), null = Dateiart ohne Stempel */
+function stamp_file(array $sh, array $file)
+{
+    if (stamp_ext((string)$file['ext']) === null) return null;
+    $f = share_files($sh)[(string)$file['sha1']] ?? null;
+    if (!$f || (string)$sh['pid'] === '') return false;
+    $p = stamp_dir($sh) . '/' . stamp_name($f);
+    return is_file($p) ? $p : false;
+}
+
+/** Kopien gelöschter Freigaben entfernen (nur unter uploads/stamped, nie Originale) */
+function stamp_gc(): void
+{
+    $base = upload_dir() . '/stamped';
+    if (!is_dir($base)) return;
+    $live = array_flip(array_filter(udb()->query("select pid from shares where coalesce(pid, '') != ''")->fetchAll(PDO::FETCH_COLUMN)));
+    foreach (scandir($base) ?: [] as $d) {
+        if ($d === '.' || $d === '..' || isset($live[$d]) || !preg_match('/^[0-9a-f]{16}$/', $d)) continue;
+        foreach (glob("$base/$d/*") ?: [] as $f) if (is_file($f)) @unlink($f);
+        @rmdir("$base/$d");
+    }
 }

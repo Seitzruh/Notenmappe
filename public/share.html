@@ -135,10 +135,10 @@ function render() {
         h('div', { class: 'r-sub' },
           v ? h('span', { class: 'badge k-' + v.cat }, vLabel(v)) : h('span', { class: 'miss' }, it.textonly ? '📝 ohne Noten' : 'keine Noten'),
           it.dance ? h('span', { class: 'badge' }, it.dance) : null,
-          v?.heft ? h('span', {}, `📖 ${v.heft}, S. ${v.from}${v.to > v.from ? '–' + v.to : ''}`) : v?.pages > 1 ? h('span', {}, v.pages + ' S.') : null),
+          v?.heft ? h('span', {}, `📖 ${v.heft}, S. ${v.sfrom ?? v.from}${(v.sto ?? v.to) > (v.sfrom ?? v.from) ? '–' + (v.sto ?? v.to) : ''}`) : v?.pages > 1 ? h('span', {}, v.pages + ' S.') : null),
         it.note ? h('div', { class: 'r-snip' }, '✎ ' + it.note) : null,
         others.length ? h('div', { class: 'others' }, h('small', { style: 'color:var(--muted)' }, v ? 'auch:' : 'vorhanden:'),
-          ...others.map((o) => h('button', { class: 'btn sm', title: o.heft ? o.heft + ', S. ' + o.from : o.title, onclick: (e) => { e.stopPropagation(); openViewer([o], 0); } }, vLabel(o)))) : null),
+          ...others.map((o) => h('button', { class: 'btn sm', title: o.heft ? o.heft + ', S. ' + (o.sfrom ?? o.from) : o.title, onclick: (e) => { e.stopPropagation(); openViewer([o], 0); } }, vLabel(o)))) : null),
       v ? h('a', { class: 'btn sm', href: v.url + '&dl=1', download: v.name, onclick: (e) => e.stopPropagation(), title: 'Datei laden' }, '⬇') : null)].filter(Boolean);
   });
   $('list').replaceChildren(...[

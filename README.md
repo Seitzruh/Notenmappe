@@ -149,11 +149,25 @@ Menü aus, sobald die Eigenschaften eines Stücks aufgehen; mit ☰ holst du es 
   Ein einzelnes Stück lässt sich dort auch direkt als Datei senden (WhatsApp, Mail …).
   Mitspieler sehen die Mappe in deiner Reihenfolge und können darin suchen, ohne Konto.
   Bei einer Sammelmappe wählen sie die Mappe.
-  Unter „Freigaben“ steht, wer was bekommen hat: zuerst deine **Gruppen** (z. B. „Kirchenchor“, mit „+ Gruppe“
-  anlegen und die Mitglieder eintragen), dann einzelne Personen, dann Links ohne eingetragene Empfänger.
-  Eine Freigabe ordnest du über „✉ E-Mail“ einer Gruppe zu. Was bald abläuft, ist rot markiert; „⏳ Verlängern“
+  Eine Mappen-Freigabe enthält genau die Stücke, die in der Mappe liegen. Mit dem Haken „Auch die Stimmen für andere
+  Instrumente mitgeben“ findet jeder Mitspieler zu jedem Stück auch seine Stimme (Geige, Gitarre, Steirische …).
+- **Für wen ist der Link?** Beim Freigeben trägst du auf Wunsch einen Namen ein („Für wen?“) oder wählst eine
+  **Gruppe** (z. B. „Kirchenchor“, mit „+ Gruppe“ anlegen und die Mitglieder eintragen), dazu eine Bemerkung
+  wie „für die Probe am Freitag“. Jede Person und jede Gruppe bekommt so ihren eigenen Link.
+  Unter „Freigaben“ steht dann, wer was bekommen hat: zuerst deine Gruppen, dann einzelne Personen, dann Links
+  ohne Namen. Bei jedem Link siehst du, was genau dahintersteckt (Mappe mit Anzahl der Stücke, ganzer Ordnerpfad),
+  und öffnest es mit einem Tipp auf den Titel. Was bald abläuft, ist rot markiert; „⏳ Verlängern“
   macht den Link länger gültig, ohne dass jemand einen neuen braucht. Scheidet jemand aus der Gruppe aus, nimmst du
   ihn bei „✎ Mitglieder“ heraus – die App bietet dann an, alle Links der Gruppe zu erneuern und den anderen zu schicken.
+- **🖋 Noten personalisieren**: Mit dem Haken „Noten personalisieren“ steht auf jeder Seite blass quer der Name
+  der Person oder der Gruppe und unten eine Zeile mit Name, Datum und Uhrzeit, auf Wunsch mit einer Bestellnummer.
+  Das passt, wenn Noten nicht einfach weitergereicht werden sollen: die Singmappe für den Chor, Unterlagen für
+  einen Kurs, eigene Stücke, die du verkaufst. Wer so ein Blatt weitergibt, gibt seinen Namen mit.
+  Der Link liefert nur diese Fassung aus, auch beim Herunterladen; dein Original bleibt, wie es ist.
+  Beschriftet wird in deinem Browser, ohne fremde Dienste. Aus einem Heft gehen dabei nur die Seiten des Stücks
+  hinaus, nicht das ganze Heft. Bei sehr vielen Dateien oder ganzen Heften fragt die App vorher nach.
+  Kommt später etwas in die Mappe dazu, tippst du unter „Freigaben“ auf „🖋 Personalisieren“; bis dahin ist das
+  Neue über den Link gesperrt. Videos und Tonaufnahmen bleiben unverändert.
 - **Offline speichern**: Ein Stück, eine Mappe, ein Ordner oder gleich alles wird aufs Gerät geladen
   und klappt dann auch ohne Netz (vor großen Mengen kommt eine Warnung mit Größe und freiem Platz).
 - **Benutzer**: Der Besitzer legt Mitspieler mit eigenen Mappen und Rechten an (Hochladen, Mappen der anderen sehen).
@@ -211,7 +225,8 @@ Hochladen hängt die App Mappen, Favoriten und Korrekturen auf die eingelesene D
 - Persönliche Daten und Zugänge stehen in `.gitignore` (`data/`, `*.local.json`, `indexer/config.json`, `public/config.php`).
 
 Enthaltene Bibliotheken: [PDF.js](https://mozilla.github.io/pdf.js/) und [Tesseract.js](https://tesseract.projectnaptha.com/)
-(beide Apache-2.0) sowie [Mediabunny](https://mediabunny.dev/) (MPL-2.0, verkleinert Videos beim Hochladen im Browser)
+(beide Apache-2.0), [Mediabunny](https://mediabunny.dev/) (MPL-2.0, verkleinert Videos beim Hochladen im Browser)
+und [pdf-lib](https://pdf-lib.js.org/) (MIT, schreibt bei personalisierten Freigaben den Namen auf die Seiten)
 in `public/vendor/`.
 
 ## Entstehung: 100 % mit Claude Code

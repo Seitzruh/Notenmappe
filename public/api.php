@@ -493,6 +493,7 @@ switch ($a) {
         $U->prepare('delete from list_items where list_id=?')->execute([(int)$p('id')]);
         $U->prepare('delete from lists where id=?')->execute([(int)$p('id')]);
         $U->prepare("delete from shares where kind='list' and ref=?")->execute([(string)(int)$p('id')]);
+        stamp_gc();
         json_out(['lists' => lists_overview()]);
 
     // Mappe in eine Sammelmappe legen ('' = herausnehmen)
@@ -641,10 +642,22 @@ switch ($a) {
             if ($title === false) json_out(['error' => 'Mappe fehlt'], 404);
         }
         $note = mb_substr(trim((string)$p('note', '')), 0, 200);
-        // gleiche Freigabe (auch gleiche Bemerkung) gibt es schon und ist noch gültig? Dann denselben Link zeigen
+        // für wen: eine Empfänger-Gruppe oder ein Name (jede Person bzw. Gruppe bekommt so ihren eigenen Link)
+        $rg = (int)$p('group', 0);
+        if ($rg && !isset(share_groups()[$rg])) json_out(['error' => 'Gruppe nicht gefunden'], 404);
+        $holder = $rg ? '' : mb_substr(trim((string)$p('holder', '')), 0, 100);
+        // gleiche Freigabe (gleiche Bemerkung, für denselben) gibt es schon und ist noch gültig? Dann denselben Link zeigen
+        // personalisieren: Name bzw. Gruppe, Bestellnummer und Zeitpunkt kommen auf jede Seite (stempelt der Browser, siehe stempel.js)
+        $pers = $p('pers') ? 1 : 0;
+        $orderno = $pers ? mb_substr(trim((string)$p('orderno', '')), 0, 60) : '';
+        if ($pers && !$rg && $holder === '' && $orderno === '') json_out(['error' => 'Zum Personalisieren bitte einen Namen, eine Gruppe oder eine Bestellnummer angeben'], 400);
+        // Mappe: auch die Stimmen für andere Instrumente mitgeben? (sonst nur, was in der Mappe liegt)
+        $voices = in_array($kind, ['list', 'group'], true) && $p('voices') ? 1 : 0;
         $old = $U->prepare("select token, expires from shares where kind=? and ref=? and user=? and coalesce(note, '')=?
+            and coalesce(holder, '')=? and coalesce(rgroup, 0)=cast(? as integer)
+            and coalesce(pers, 0)=cast(? as integer) and coalesce(orderno, '')=? and coalesce(voices, 0)=cast(? as integer)
             and (expires is null or expires > datetime('now')) order by expires is null desc, expires desc limit 1");
-        $old->execute([$kind, $ref, ukey(), $note]);
+        $old->execute([$kind, $ref, ukey(), $note, $holder, $rg, $pers, $orderno, $voices]);
         if ($o = $old->fetch()) {
             // länger gewünscht als bisher: Ablauf verlängern
             if ($o['expires'] !== null) {
@@ -654,9 +667,74 @@ switch ($a) {
             json_out(['url' => 'share.html?t=' . $o['token'], 'existing' => true] + share_out(share_own($o['token'])));
         }
         $token = rtrim(strtr(base64_encode(random_bytes(12)), '+/', '-_'), '=');
-        $U->prepare("insert into shares(token, kind, ref, title, expires, user, note) values(?,?,?,?, case when cast(? as integer)>0 then datetime('now', ?) end, ?, ?)")
-            ->execute([$token, $kind, $ref, $title, $days, "+$days days", ukey(), $note]);
+        $U->prepare("insert into shares(token, kind, ref, title, expires, user, note, holder, rgroup) values(?,?,?,?, case when cast(? as integer)>0 then datetime('now', ?) end, ?, ?, ?, ?)")
+            ->execute([$token, $kind, $ref, $title, $days, "+$days days", ukey(), $note, $holder, $rg ?: null]);
+        if ($voices) $U->prepare('update shares set voices=1 where token=?')->execute([$token]);
+        if ($pers) {
+            $abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            $code = 'NM-';
+            for ($i = 0; $i < 8; $i++) $code .= $abc[random_int(0, strlen($abc) - 1)];
+            $U->prepare('update shares set pers=1, orderno=?, pcode=?, pid=?, pat=? where token=?')
+                ->execute([$orderno, $code, bin2hex(random_bytes(8)), gmdate('Y-m-d H:i:s'), $token]);
+        }
         json_out(['url' => 'share.html?t=' . $token] + share_out(share_own($token)));
+
+    case 'share_extra':
+        // Mappe oder Sammelmappe: wie viele Dateien liegen darin, wie viele kämen mit den Stimmen für andere Instrumente dazu?
+        $kind = $p('kind') === 'group' ? 'group' : 'list';
+        $ref = (string)$p('ref');
+        if ($kind === 'list') own_list((int)$ref);
+        $sh0 = ['kind' => $kind, 'ref' => $ref, 'user' => ukey(), 'token' => ''];
+        $base = share_files($sh0);
+        // Videos und Tonaufnahmen zählen nicht mit: die Freigabe-Seite zeigt sie nicht als Stimme
+        $more = array_filter(array_diff_key(share_files(['voices' => 1] + $sh0), $base), fn($f) => !in_array($f['kind'], ['video', 'audio'], true));
+        json_out(['base' => count($base), 'extra' => count($more)]);
+
+    case 'share_stamp_list':
+        // personalisierte Freigabe: welche Dateien brauchen eine gestempelte Kopie, welche gibt es schon?
+        $o = share_own((string)$p('token'));
+        if (!$o || empty($o['pers'])) json_out(['error' => 'Freigabe nicht gefunden'], 404);
+        $GLOBALS['NM_SHARE'] = true;   // dieselbe Sicht wie der Link (bewusst freigegeben)
+        $files = [];
+        foreach (share_files($o) as $sha => $f) {
+            $sn = stamp_name($f);
+            if ($sn === null) continue;
+            // pages: nur diese Seiten (einzelne Stücke aus einem Heft), null = ganze Datei
+            $files[] = ['h' => (string)$sha, 'ext' => strtolower((string)$f['ext']), 'name' => $f['name'], 'size' => (int)($f['size'] ?? 0),
+                'npages' => (int)($f['pages'] ?? 0), 'pages' => str_ends_with($sn, '.pdf') ? $f['_pages'] : null, 'done' => is_file(stamp_dir($o) . '/' . $sn)];
+        }
+        json_out(['files' => $files] + share_out($o));
+
+    case 'share_stamp':
+        // gestempelte Kopie einer Datei hochladen, in Stücken (i von n) – Rohdaten im Rumpf
+        $o = share_own((string)($_GET['token'] ?? ''));
+        if (!$o || empty($o['pers'])) json_out(['error' => 'Freigabe nicht gefunden'], 404);
+        $sha = preg_replace('/[^0-9a-f]/', '', (string)($_GET['h'] ?? ''));
+        $GLOBALS['NM_SHARE'] = true;
+        $f = share_files($o)[$sha] ?? null;
+        $sn = $f ? stamp_name($f) : null;
+        if ($sn === null) json_out(['error' => 'Datei gehört nicht zu dieser Freigabe'], 400);
+        $se = substr($sn, strrpos($sn, '.'));
+        $i = (int)($_GET['i'] ?? 0);
+        $n = (int)($_GET['n'] ?? 1);
+        if ($i < 0 || $n < 1 || $n > 400 || $i >= $n) json_out(['error' => 'ungültig'], 400);
+        $dir = stamp_dir($o);
+        if (!is_dir($dir) && !@mkdir($dir, 0775, true)) json_out(['error' => 'Ordner am Server kann nicht angelegt werden'], 500);
+        $part = "$dir/$sn.part";
+        $data = file_get_contents('php://input');
+        if ($data === false || $data === '') json_out(['error' => 'Keine Daten angekommen (Datei zu groß für den Server?)'], 400);
+        if ($i === 0) @unlink($part);
+        elseif (!is_file($part)) json_out(['error' => 'Übertragung unterbrochen – bitte noch einmal'], 409);
+        if (file_put_contents($part, $data, FILE_APPEND | LOCK_EX) === false) json_out(['error' => 'Speichern am Server fehlgeschlagen'], 500);
+        if ($i === $n - 1) {
+            $head = (string)file_get_contents($part, false, null, 0, 5);
+            $ok = $se === '.pdf' ? str_starts_with($head, '%PDF') : str_starts_with($head, "\xFF\xD8");
+            if (!$ok) { @unlink($part); json_out(['error' => 'Datei unlesbar'], 400); }
+            // ältere Kopien derselben Datei (andere Seitenauswahl) entfernen
+            foreach (glob("$dir/$sha*") ?: [] as $oldf) if (is_file($oldf) && !str_ends_with($oldf, '.part')) @unlink($oldf);
+            rename($part, "$dir/$sn");
+        }
+        json_out(['ok' => true]);
 
     case 'share_recipients':
         // Empfängerliste speichern (Name + E-Mail), nur eigene Freigaben; die Freigabe gehört damit zu keiner Gruppe mehr
@@ -728,15 +806,19 @@ switch ($a) {
     case 'share_note':
         $U->prepare('update shares set note=? where token=? and user=?')
             ->execute([mb_substr(trim((string)$p('note', '')), 0, 200), (string)$p('token'), ukey()]);
+        // „Für wen“ gleich mit ändern, wenn mitgeschickt
+        if ($p('holder') !== null) $U->prepare('update shares set holder=? where token=? and user=? and coalesce(pers, 0)=0')
+            ->execute([mb_substr(trim((string)$p('holder', '')), 0, 100), (string)$p('token'), ukey()]);
         json_out(['ok' => true]);
 
     case 'shares':
         $q = $U->prepare('select * from shares where user=? order by created desc');
         $q->execute([ukey()]);
-        json_out(array_map('share_out', $q->fetchAll()));
+        json_out(array_map(fn($r) => share_out($r) + share_what($r), $q->fetchAll()));
 
     case 'share_delete':
         $U->prepare('delete from shares where token=? and user=?')->execute([(string)$p('token'), ukey()]);
+        stamp_gc();
         json_out(['ok' => true]);
 
     default:
@@ -787,7 +869,44 @@ function share_out(array $r): array
 {
     $g = !empty($r['rgroup']) ? (share_groups()[(int)$r['rgroup']] ?? null) : null;
     return ['recipients' => $g ? $g['members'] : (json_decode($r['recipients'] ?? '[]', true) ?: []),
-        'rgroup' => $g ? $g['id'] : null] + $r;
+        'rgroup' => $g ? $g['id'] : null,
+        'pname' => $g ? $g['name'] : (string)($r['holder'] ?? '')] + $r;   // pname: Name auf den personalisierten Seiten
+}
+
+/**
+ * Was genau hinter einer Freigabe steckt, für die Übersicht „Freigaben“:
+ * what = lesbarer Inhalt, gone = gibt es nicht mehr, dazu das Ziel zum Öffnen (item bzw. lists)
+ */
+function share_what(array $r): array
+{
+    static $lists = null, $folders = null;
+    $ref = (string)$r['ref'];
+    if ($r['kind'] === 'list') {
+        $lists ??= array_column(lists_overview(), null, 'id');
+        $l = $lists[(int)$ref] ?? null;
+        if (!$l) return ['what' => 'Mappe gibt es nicht mehr', 'gone' => true];
+        $n = (int)$l['n'];
+        return ['what' => ($l['grp'] ? $l['grp'] . ' › ' : '') . $l['name'] . ' · ' . ($n === 1 ? '1 Stück' : "$n Stücke")];
+    }
+    if ($r['kind'] === 'group') {
+        $ls = group_lists($ref, ukey());
+        if (!$ls) return ['what' => 'Sammelmappe gibt es nicht mehr', 'gone' => true];
+        return ['what' => (count($ls) === 1 ? '1 Mappe: ' : count($ls) . ' Mappen: ') . implode(', ', array_column($ls, 'name')),
+            'lists' => array_map('intval', array_column($ls, 'id'))];
+    }
+    if ($r['kind'] === 'folder') {
+        $folders ??= array_flip(array_column(all_folders(), 'path'));
+        $segs = explode('/', $ref);
+        $segs[0] = cat_labels()[$segs[0]] ?? $segs[0];
+        if (!isset($folders[$ref])) return ['what' => 'Ordner gibt es nicht mehr: ' . implode(' › ', $segs), 'gone' => true];
+        return ['what' => implode(' › ', $segs) . ' · samt Unterordnern'];
+    }
+    $f = get_file_by(null, $ref);
+    if (!$f) return ['what' => 'Stück gibt es nicht mehr', 'gone' => true];
+    $item = present($f);
+    $segs = array_filter(explode('/', (string)($item['folder'] ?? '')), 'strlen');
+    if ($segs) $segs[0] = cat_labels()[$segs[0]] ?? $segs[0];
+    return ['what' => implode(' › ', $segs), 'item' => $item];
 }
 
 /** Link erneuern: neuer Link mit gleichem Inhalt, Ablauf, Bemerkung, Empfängern und Gruppe – der alte geht nicht mehr */
@@ -796,8 +915,9 @@ function share_renew_row(array $o): string
     $U = udb();
     $token = rtrim(strtr(base64_encode(random_bytes(12)), '+/', '-_'), '=');
     $U->beginTransaction();
-    $U->prepare('insert into shares(token, kind, ref, title, expires, user, note, recipients, rgroup) values(?,?,?,?,?,?,?,?,?)')
-        ->execute([$token, $o['kind'], $o['ref'], $o['title'], $o['expires'], $o['user'], $o['note'], $o['recipients'], $o['rgroup'] ?? null]);
+    $U->prepare('insert into shares(token, kind, ref, title, expires, user, note, recipients, rgroup, holder, pers, orderno, pcode, pid, pat, voices) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        ->execute([$token, $o['kind'], $o['ref'], $o['title'], $o['expires'], $o['user'], $o['note'], $o['recipients'], $o['rgroup'] ?? null, $o['holder'] ?? '',
+            (int)($o['pers'] ?? 0), $o['orderno'] ?? '', $o['pcode'] ?? '', $o['pid'] ?? '', $o['pat'] ?? null, (int)($o['voices'] ?? 0)]);
     $U->prepare('delete from shares where token=?')->execute([$o['token']]);
     $U->commit();
     return $token;
@@ -1338,7 +1458,7 @@ function my_note(array $f): string
 function others_lists(): array
 {
     if (!user_can('see_all')) return [];
-    $q = udb()->prepare('select l.id, l.name, l.user, count(i.id) n from lists l left join list_items i on i.list_id=l.id
+    $q = udb()->prepare('select l.id, l.name, l.user, l.grp, count(i.id) n from lists l left join list_items i on i.list_id=l.id
         where l.user != ? group by l.id order by l.user, l.pos, l.id');
     $q->execute([ukey()]);
     $owner = owner_user();
@@ -1432,13 +1552,28 @@ function share_view(string $token): array
     $GLOBALS['NM_SHARE'] = true;   // bewusste Freigabe: auch private Stücke zeigen
     udb()->prepare('update shares set hits=hits+1 where token=?')->execute([$token]);
     $tk = rawurlencode($token);
-    $fileOut = fn(array $f) => [
-        'title' => $f['title'], 'name' => $f['name'], 'kind' => $f['kind'], 'pages' => $f['pages'], 'ext' => $f['ext'],
-        'label' => $f['label'], 'sha1' => $f['sha1'], 'key' => $f['key'], 'instrument' => $f['instrument'], 'cat' => $f['cat'],
-        'url' => $f['url'] ? $f['url'] . '&t=' . $tk : null,
-        'heft' => $f['heft'] ?? null, 'from' => $f['from'] ?? null, 'to' => $f['to'] ?? null,
-        'thumb' => $f['thumb'] ? $f['thumb'] . '&t=' . $tk : null,
-    ];
+    // personalisiert: aus einem Heft gehen nur die freigegebenen Seiten hinaus – die Seitenzahlen in der Kopie
+    // zählen deshalb neu (from/to); sfrom/sto sind die Seiten im Heft, für die Anzeige
+    $sf = !empty($sh['pers']) ? share_files($sh) : [];
+    $fileOut = function (array $f) use ($tk, $sf) {
+        $from = $f['from'] ?? null;
+        $to = $f['to'] ?? null;
+        $pl = $sf[$f['sha1']]['_pages'] ?? null;
+        $map = [];
+        if ($pl && $from && strtolower((string)$f['ext']) === '.pdf') {
+            $pos = array_flip($pl);
+            $map = ['sfrom' => $from, 'sto' => $to];
+            $from = ($pos[$from] ?? 0) + 1;
+            $to = ($pos[$to ?? $map['sfrom']] ?? $from - 1) + 1;
+        }
+        return [
+            'title' => $f['title'], 'name' => $f['name'], 'kind' => $f['kind'], 'pages' => $f['pages'], 'ext' => $f['ext'],
+            'label' => $f['label'], 'sha1' => $f['sha1'], 'key' => $f['key'], 'instrument' => $f['instrument'], 'cat' => $f['cat'],
+            'url' => $f['url'] ? $f['url'] . '&t=' . $tk : null,
+            'heft' => $f['heft'] ?? null, 'from' => $from, 'to' => $to,
+            'thumb' => $f['thumb'] ? $f['thumb'] . '&t=' . $tk : null,
+        ] + $map;
+    };
     $items = [];
     if ($sh['kind'] === 'file') {
         $f = get_file_by(null, $sh['ref']);
@@ -1452,8 +1587,9 @@ function share_view(string $token): array
                 'group' => str_replace('/', ' › ', ltrim(substr($where, strlen($base)), '/'))];
         }
     } else {
-        // Mappe: je Stück alle Stimmen (Instrumente), damit jeder Mitspieler seine sieht
-        $addList = function (int $id, array $extra = []) use (&$items, $fileOut) {
+        // Mappe: die Stücke darin; auf Wunsch je Stück alle Stimmen (Instrumente), damit jeder Mitspieler seine sieht
+        $withVoices = !empty($sh['voices']);
+        $addList = function (int $id, array $extra = []) use (&$items, $fileOut, $withVoices) {
             foreach (list_items($id)['items'] as $it) {
                 if (!empty($it['missing'])) continue;
                 if (!empty($it['textonly'])) {
@@ -1461,7 +1597,7 @@ function share_view(string $token): array
                     continue;
                 }
                 $voices = [$fileOut($it)];
-                foreach (piece_voices($it['piece']) as $v) {
+                foreach ($withVoices ? piece_voices($it['piece']) : [] as $v) {
                     if (!$v['url'] || $v['key'] === $it['key'] || in_array($v['kind'], ['video', 'audio'], true)) continue;
                     $voices[] = $fileOut($v);
                 }

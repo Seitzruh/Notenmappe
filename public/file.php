@@ -93,11 +93,30 @@ if (in_array(strtolower($file['ext']), ['.tif', '.tiff'], true) && !isset($_GET[
         $name = preg_replace('/\.tiff?$/i', '.png', $name);
     }
 }
+// personalisierte Freigabe: nur die gestempelte Kopie ausliefern, nie das Original
+$stamped = false;
+if ($share !== null && !empty($sh['pers'])) {
+    $sp = stamp_file($sh, $file);
+    if ($sp === false) {
+        http_response_code(409);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Diese Datei wird noch vorbereitet. Bitte später noch einmal versuchen.');
+    }
+    if ($sp !== null) {
+        $stamped = true;
+        $path = $sp;
+        if (str_ends_with($sp, '.jpg')) {
+            $ctype = 'image/jpeg';
+            $name = preg_replace('/\.[^.]+$/', '', $name) . '.jpg';
+        }
+    }
+}
 $size = filesize($path);
 header('Content-Type: ' . $ctype);
 header('Accept-Ranges: bytes');
 header('Cache-Control: private, max-age=86400');
-$etag = '"' . $file['sha1'] . ($ctype === 'image/png' && $path !== ($file ? file_path($file) : '') ? '-web' : '') . '"';
+$etag = '"' . $file['sha1'] . ($stamped ? '-p' . $sh['pid'] . '-' . filemtime($path)
+    : ($ctype === 'image/png' && $path !== ($file ? file_path($file) : '') ? '-web' : '')) . '"';
 header('ETag: ' . $etag);
 $disp = isset($_GET['dl']) ? 'attachment' : 'inline';
 header("Content-Disposition: $disp; filename=\"" . preg_replace('/[^\x20-\x7e]/', '_', $name) . "\"; filename*=UTF-8''" . rawurlencode($name));
@@ -146,13 +165,13 @@ function share_allows(array $sh, array $file): bool
         return $sh['ref'] === $file['sha1'] || str_starts_with($sh['ref'], $file['sha1'] . '#');
     }
     if ($sh['kind'] === 'list') {
-        // alle Stimmen der Stücke in der Mappe (jeder Mitspieler sieht sein Instrument)
-        return isset(list_share_shas((int)$sh['ref'])[$file['sha1']]);
+        // die Stücke der Mappe; auf Wunsch auch alle Stimmen dazu (jeder Mitspieler sieht sein Instrument)
+        return isset(list_share_shas((int)$sh['ref'], !empty($sh['voices']))[$file['sha1']]);
     }
     if ($sh['kind'] === 'group') {
         // Sammelmappe: alle Mappen darin
         foreach (group_lists((string)$sh['ref'], (string)($sh['user'] ?? '')) as $l) {
-            if (isset(list_share_shas((int)$l['id'])[$file['sha1']])) return true;
+            if (isset(list_share_shas((int)$l['id'], !empty($sh['voices']))[$file['sha1']])) return true;
         }
         return false;
     }

@@ -470,9 +470,11 @@ a.nav-i { text-decoration: none; color: inherit; }
 .sh-head:first-child { margin-top: 0; }
 .sh-head .muted { font-weight: normal; }
 .sh-head .sp { flex: 1; }
+.sh-open { color: inherit; text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; }
 .sh-soon { color: #b3261e; font-weight: 600; }
 /* Sammelmappen: eingerückte Mappen, aufklappbare Gruppe im Dialog „In eine Mappe legen“ */
 .nav-i.sub { padding-left: 34px; }
+.nav-i.sub2 { padding-left: 56px; }
 .nav-i.sub.off { font-size: 13px; }
 .nav-i.grp .lbl { font-weight: 600; }
 .dlg .pick-grp summary { display: flex; align-items: center; gap: 6px; padding: 8px 10px; cursor: pointer; border-radius: 8px; }

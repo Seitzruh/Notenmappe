@@ -214,7 +214,7 @@ function restoreFromHash() {
   S.view = { type: t, id: p.get('id') || null };
 }
 
-function setView(v) {
+function setView(v, keepQ = false) {
   keepAllFilters();
   S.view = v;
   if (v.type === 'folder' && v.id) {   // Ordnerbaum links bis zu diesem Ordner aufklappen
@@ -226,10 +226,11 @@ function setView(v) {
   S.picking = false;
   S.picked.clear();
   S.ordering = false;
-  // neue Ansicht (Kategorie, Mappe, Ordner …): Suchtext und Filter zurücksetzen
-  S.q = '';
-  $('q').value = '';
-  $('qClear').hidden = true;
+  // neue Ansicht (Kategorie, Mappe, Ordner …): Suchtext und Filter zurücksetzen –
+  // außer bei „Alles durchsuchen“: dort wird mit dem eingetippten Begriff gleich weitergesucht
+  S.q = keepQ ? $('q').value.trim() : '';
+  $('q').value = S.q;
+  $('qClear').hidden = !S.q;
   resetFilters();
   const p = new URLSearchParams({ v: v.type });
   if (v.id) p.set('id', v.id);
@@ -253,7 +254,7 @@ async function loadInfo() {
 // --------------------------------------------------------------- Navigation
 function navItem(icon, label, n, view, extra = {}) {
   const on = S.view.type === view.type && String(S.view.id || '') === String(view.id || '');
-  return h('button', { class: 'nav-i' + (on ? ' on' : '') + (extra.off ? ' off' : '') + (extra.sub ? ' sub' : ''), onclick: () => setView(view), title: label },
+  return h('button', { class: 'nav-i' + (on ? ' on' : '') + (extra.off ? ' off' : '') + (extra.sub ? ' sub' : '') + (extra.sub > 1 ? ' sub2' : ''), onclick: () => setView(view), title: label },
     h('span', { class: 'ic' }, icon), h('span', { class: 'lbl' }, label), n !== null ? h('span', { class: 'n' }, n) : null);
 }
 
@@ -289,28 +290,47 @@ const grpOpen = new Set(JSON.parse(localStorage.getItem('nm.grpOpen') || '[]'));
 const groupsOf = (lists) => [...new Set(lists.map((l) => l.grp || '').filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
 const saveGrpOpen = () => localStorage.setItem('nm.grpOpen', JSON.stringify([...grpOpen]));
 
-function listNavItems(lists, off) {
+// own: eigene Mappen (mit Freigeben/Umbenennen); sonst Mappen eines anderen Benutzers, eine Ebene eingerückt (pre = Schlüssel-Vorsatz)
+function listNavItems(lists, off, { own = true, pre = '', depth = 0 } = {}) {
   const item = (l, sub) => navItem(off.has(String(l.id)) ? '⬇' : '☰', l.name, l.n, { type: 'list', id: String(l.id) }, { sub });
   const cur = S.view.type === 'list' ? lists.find((l) => String(l.id) === String(S.view.id)) : null;
   const out = [];
   for (const g of groupsOf(lists)) {
     const inG = lists.filter((l) => l.grp === g);
-    const open = grpOpen.has(g) || cur?.grp === g;
-    out.push(h('button', { class: 'nav-i grp', title: open ? 'Zuklappen' : 'Aufklappen', onclick: () => {
-      if (open) grpOpen.delete(g); else grpOpen.add(g);
+    const open = grpOpen.has(pre + g) || cur?.grp === g;
+    out.push(h('button', { class: 'nav-i grp' + (depth ? ' sub' : ''), title: open ? 'Zuklappen' : 'Aufklappen', onclick: () => {
+      if (open) grpOpen.delete(pre + g); else grpOpen.add(pre + g);
       saveGrpOpen();
       // die gerade offene Mappe hält ihre Sammelmappe offen – beim Zuklappen zur Übersicht wechseln
       if (open && cur?.grp === g) setView({ type: 'all' }); else renderNav();
     } }, h('span', { class: 'ic' }, open ? '📂' : '📁'), h('span', { class: 'lbl' }, g), h('span', { class: 'n' }, inG.length)));
     if (open) {
-      out.push(...inG.map((l) => item(l, true)));
-      out.push(h('button', { class: 'nav-i sub off', title: 'Alle Mappen dieser Sammelmappe mit einem Link freigeben', onclick: () => shareDialog(null, null, null, g) },
+      out.push(...inG.map((l) => item(l, depth + 1)));
+      if (own) out.push(h('button', { class: 'nav-i sub off', title: 'Alle Mappen dieser Sammelmappe mit einem Link freigeben', onclick: () => shareDialog(null, null, null, g) },
         h('span', { class: 'ic' }, '🔗'), h('span', { class: 'lbl' }, 'Sammelmappe freigeben')));
-      out.push(h('button', { class: 'nav-i sub off', onclick: () => renameGroupDialog(g) },
+      if (own) out.push(h('button', { class: 'nav-i sub off', onclick: () => renameGroupDialog(g) },
         h('span', { class: 'ic' }, '✎'), h('span', { class: 'lbl' }, 'Sammelmappe umbenennen')));
     }
   }
-  out.push(...lists.filter((l) => !l.grp).map((l) => item(l, false)));
+  out.push(...lists.filter((l) => !l.grp).map((l) => item(l, depth)));
+  return out;
+}
+
+/** Mappen der anderen: je Benutzer zum Aufklappen, darunter seine Sammelmappen und Mappen wie bei ihm selbst */
+function othersNavItems(lists, off) {
+  const cur = S.view.type === 'list' ? lists.find((l) => String(l.id) === String(S.view.id)) : null;
+  const out = [];
+  for (const o of [...new Set(lists.map((l) => l.owner))].sort((a, b) => a.localeCompare(b, 'de'))) {
+    const mine = lists.filter((l) => l.owner === o);
+    const key = '\u0001' + o;
+    const open = grpOpen.has(key) || cur?.owner === o;
+    out.push(h('button', { class: 'nav-i grp', title: open ? 'Zuklappen' : 'Aufklappen', onclick: () => {
+      if (open) grpOpen.delete(key); else grpOpen.add(key);
+      saveGrpOpen();
+      if (open && cur?.owner === o) setView({ type: 'all' }); else renderNav();
+    } }, h('span', { class: 'ic' }, '👤'), h('span', { class: 'lbl' }, o), h('span', { class: 'n' }, mine.length)));
+    if (open) out.push(...listNavItems(mine, off, { own: false, pre: key + '\u0001', depth: 1 }));
+  }
   return out;
 }
 
@@ -359,7 +379,7 @@ function renderNav() {
       I.lists.length ? listNavItems(I.lists, off)
         : [h('div', { class: 'nav-i off' }, h('span', { class: 'ic' }), h('span', { class: 'lbl' }, 'noch keine – mit + anlegen'))]),
     ...(I.others_lists?.length ? navSection('others', 'Mappen der anderen', null,
-      I.others_lists.map((l) => navItem(off.has(String(l.id)) ? '⬇' : '👤', `${l.name} (${l.owner})`, l.n, { type: 'list', id: String(l.id) }))) : []),
+      othersNavItems(I.others_lists, off)) : []),
     ...navSection('folders', 'Ordner', I.can_upload ? h('button', { title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: (e) => { e.stopPropagation(); newSubfolder(''); } }, '+') : null,
       [h('div', { class: 'tree', id: 'tree' })], { type: 'folders' }),
     ...navSection('more', 'Weiteres', null, [
@@ -653,7 +673,7 @@ function renderHead() {
   // Suchfeld zeigt, wo gesucht wird
   $('q').placeholder = S.view.type === 'folder' ? `In „${S.view.id.split('/').pop()}“ und Unterordnern suchen …`
     : ['all', 'folders'].includes(S.view.type) ? 'Suchen: Titel, Ordner, Text …' : `In „${viewTitle()}“ suchen …`;
-  if (!vt.hidden) vt.append(h('button', { class: 'btn primary to-all', title: 'Zur Suche über alle Stücke (nicht nur in dieser Ansicht)', onclick: () => setView({ type: 'all' }) }, '🔍 Alles durchsuchen'));
+  if (!vt.hidden) vt.append(h('button', { class: 'btn primary to-all', title: 'Zur Suche über alle Stücke (nicht nur in dieser Ansicht)', onclick: () => setView({ type: 'all' }, true) }, '🔍 Alles durchsuchen'));
   renderFolderBar();
   const n = S.view.type === 'list' ? filteredListItems().length : S.total;
   const nSub = subFolders().length;
@@ -666,8 +686,23 @@ function renderHead() {
     acts.push(
       h('button', { class: 'btn sm', onclick: () => makeOffline(L, S.listData.items) }, off ? '⬇ Offline aktualisieren' : '⬇ Offline speichern'));
     // Mappe eines anderen Benutzers: nur ansehen
-    if ((L.user ?? '') !== (S.info.ukey ?? '')) acts.push(h('span', { class: 'badge', title: 'Mappe eines anderen Benutzers – nur ansehen' }, '👤 nur ansehen'));
-    else acts.push(
+    if ((L.user ?? '') !== (S.info.ukey ?? '')) {
+      acts.push(h('span', { class: 'badge', title: 'Mappe eines anderen Benutzers – nur ansehen' }, '👤 nur ansehen'));
+      // Stücke auswählen und in eine eigene Mappe übernehmen (Einträge ohne Noten gehen nicht mit)
+      const can = items.filter((i) => !i.textonly);
+      if (can.length) {
+        acts.push(h('button', { class: 'btn sm' + (S.picking ? ' primary' : ''), onclick: () => { S.picking = !S.picking; S.picked.clear(); renderList(); } },
+          S.picking ? `✓ ${S.picked.size} ausgewählt` : '☐ Auswählen'));
+        if (S.picking) {
+          const all = can.every((i) => S.picked.has(i.uid));
+          acts.push(h('button', { class: 'btn sm', title: 'Alle Stücke dieser Mappe auswählen', onclick: () => {
+            if (all) S.picked.clear(); else can.forEach((i) => S.picked.add(i.uid));
+            renderList();
+          } }, all ? '☐ Keine' : '☑ Alle'));
+          if (S.picked.size) acts.push(h('button', { class: 'btn sm primary', title: 'Ausgewählte Stücke in eine eigene Mappe übernehmen', onclick: () => addToListDialog([...S.picked]) }, '+ In meine Mappe'));
+        } else acts.push(h('button', { class: 'btn sm', title: 'Alle Stücke dieser Mappe in eine eigene Mappe übernehmen', onclick: () => addToListDialog(can.map((i) => i.uid)) }, '+ Alle in meine Mappe'));
+      }
+    } else acts.push(
       h('button', { class: 'btn sm' + (S.ordering ? ' primary' : ''), title: 'Spielfolge festlegen: Stücke mit ▲ ▼ verschieben (wird sofort gespeichert)', onclick: () => {
         if (!S.ordering && (S.q || S.f.dance.size || S.f.tag.size)) return toast('Zum Sortieren erst Suche/Filter leeren');
         S.ordering = !S.ordering; renderList();
@@ -1073,7 +1108,12 @@ function rowNode(it, i, list) {
     class: 'row' + (S.sel === it.uid ? ' sel' : ''),
     'data-uid': it.uid, 'data-item': it.item || '',
     onclick: (e) => {
-      if (S.picking) { picked ? S.picked.delete(it.uid) : S.picked.add(it.uid); renderHead(); renderRows(); return; }
+      if (S.picking) {
+        if (it.missing || it.textonly) return;
+        picked ? S.picked.delete(it.uid) : S.picked.add(it.uid);
+        if (inList) renderList(); else { renderHead(); renderRows(); }
+        return;
+      }
       if (it.textonly) return textItemDialog(it);
       openDetail(it);
     },
@@ -1340,7 +1380,7 @@ async function addToListDialog(uids) {
   if (id === 'new') {
     const nid = await newListDialog(uids);
     if (nid) localStorage.setItem('nm.lastList', String(nid));
-    if (nid) { S.picking = false; S.picked.clear(); renderHead(); renderRows(); }
+    if (nid) { S.picking = false; S.picked.clear(); if (S.view.type === 'list') renderList(); else { renderHead(); renderRows(); } }
     return !!nid;
   }
   localStorage.setItem('nm.lastList', String(id));
@@ -1350,6 +1390,7 @@ async function addToListDialog(uids) {
   S.picking = false;
   S.picked.clear();
   if (S.view.type !== 'list') { renderHead(); renderRows(); }
+  else if (String(S.view.id) !== String(id)) renderList();   // fremde Mappe: Auswahl-Häkchen wieder weg
   toast(r.added ? `${r.added} hinzugefügt` : 'War schon in der Mappe');
   return true;
 }
@@ -1842,10 +1883,44 @@ async function editDialog(f, { quiet = false } = {}) {
 async function shareDialog(file, list = null, folder = null, group = null) {
   const canFile = file && navigator.canShare;
   const folderName = folder ? folder.split('/').map((x, i) => i ? x : (S.info.sources.find((s) => s.key === x)?.label || x)).join(' › ') : '';
-  const noteInp = h('input', { type: 'text', maxlength: 200, placeholder: 'Bemerkung, z. B. „für Franz“ (nur für dich sichtbar)' });
-  const act = await dialog((done) => [
+  const noteInp = h('input', { type: 'text', maxlength: 200, placeholder: 'Bemerkung, z. B. „für die Probe am Freitag“ (nur für dich sichtbar)' });
+  // Für wen ist der Link? Name (freiwillig) oder eine Empfänger-Gruppe – jede Person bzw. Gruppe bekommt ihren eigenen Link
+  let groups = [], names = [];
+  try {
+    const [gs, sh] = await Promise.all([api('share_groups'), api('shares')]);
+    groups = gs;
+    names = [...new Set(sh.flatMap((x) => (x.rgroup ? [] : [x.holder, ...(x.recipients || []).map((r) => r.n)])).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+  } catch { /* ohne Vorschläge weiter */ }
+  const whoInp = h('input', { type: 'text', maxlength: 100, placeholder: 'Für wen? Name, z. B. Franz Huber (freiwillig)', list: 'dl-holder' });
+  const whoGrp = groups.length ? h('select', { onchange: () => { whoInp.hidden = !!+whoGrp.value; } },
+    h('option', { value: 0 }, 'Für eine einzelne Person'), ...groups.map((g) => h('option', { value: g.id }, `👥 Für die Gruppe: ${g.name}`))) : null;
+  // Personalisieren: Name bzw. Gruppe, Bestellnummer, Datum und Uhrzeit kommen auf jede Seite (nicht bei „Datei direkt senden“)
+  const persBox = h('input', { type: 'checkbox', onchange: () => { orderInp.hidden = persHint.hidden = !persBox.checked; } });
+  const orderInp = h('input', { type: 'text', maxlength: 60, hidden: true, placeholder: 'Bestellnummer (freiwillig)' });
+  const persHint = h('p', { class: 'hint', hidden: true }, 'Auf jeder Seite steht dann blass quer der Name (oder die Gruppe) und unten eine Zeile mit Name, Bestellnummer, Datum und Uhrzeit. Der Link liefert nur diese Fassung aus – dein Original bleibt, wie es ist. Videos und Tonaufnahmen bleiben unverändert.');
+  // Mappe: von Haus aus geht nur hinaus, was in der Mappe liegt – die Stimmen für andere Instrumente nur auf Wunsch
+  const voiceBox = list || group ? h('input', { type: 'checkbox' }) : null;
+  const voiceTxt = h('span', {}, ' Auch die Stimmen für andere Instrumente mitgeben');
+  if (voiceBox) api('share_extra', {}, group ? { kind: 'group', ref: group } : { kind: 'list', ref: String(list.id) }).then((x) => {
+    voiceTxt.textContent = x.extra > 0 ? ` Auch die Stimmen für andere Instrumente mitgeben (${x.extra === 1 ? '1 Datei' : x.extra + ' Dateien'} mehr)`
+      : ' Auch die Stimmen für andere Instrumente mitgeben (derzeit gibt es keine weiteren)';
+  }).catch(() => {});
+  const act = await dialog((done0) => { const done = (v) => {
+    if (typeof v === 'number' && persBox.checked && !(whoGrp && +whoGrp.value) && !whoInp.value.trim() && !orderInp.value.trim()) {
+      return toast('Zum Personalisieren bitte einen Namen, eine Gruppe oder eine Bestellnummer angeben');
+    }
+    if (v === 'file' && persBox.checked) return toast('Personalisiert geht nur als Link – bitte unten einen Link erstellen');
+    done0(v);
+  }; return [
     h('h3', {}, group ? `Sammelmappe „${group}“ für Mitspieler freigeben` : folder ? `Ordner „${folderName}“ freigeben` : list ? `Mappe „${list.name}“ für Mitspieler freigeben` : `„${file.title}“ freigeben`),
+    whoGrp,
+    whoInp,
+    h('datalist', { id: 'dl-holder' }, ...names.map((n) => h('option', { value: n }))),
     noteInp,
+    voiceBox ? h('label', { class: 'up-opt', title: 'Alles, was in deiner Notenmappe zum selben Stück gehört – z. B. die Geigenstimme oder dasselbe Lied aus einem Heft' }, voiceBox, voiceTxt) : null,
+    h('label', { class: 'up-opt' }, persBox, ' Noten personalisieren (Name auf jeder Seite)'),
+    orderInp,
+    persHint,
     h('div', { class: 'pick' },
       canFile ? h('button', { class: 'btn primary', onclick: () => done('file') }, '📎 Datei direkt senden (WhatsApp, Mail …)') : null,
       h('button', { class: 'btn', onclick: () => done(1) }, '🔗 Link erstellen – 1 Tag gültig (z. B. eine Probe)'),
@@ -1861,7 +1936,7 @@ async function shareDialog(file, list = null, folder = null, group = null) {
       ?'Mitspieler öffnen den Link (z. B. per WhatsApp), sehen die Mappe in deiner Reihenfolge und können darin suchen – ohne Konto. Bitte nur für die eigene Gruppe (Urheberrecht).'
       : 'Wer den Link hat, kann diese Datei ohne Anmeldung ansehen und laden.'),
     h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen')),
-  ]);
+  ].filter(Boolean); });
   if (act === null) return;
   if (act === 'file') {
     try {
@@ -1872,14 +1947,83 @@ async function shareDialog(file, list = null, folder = null, group = null) {
     } catch (e) { if (e.name !== 'AbortError') toast('Senden nicht möglich: ' + e.message); }
     return;
   }
-  const note = noteInp.value.trim();
+  const gid = whoGrp ? +whoGrp.value : 0;
+  const who = { note: noteInp.value.trim(), group: gid, holder: gid ? '' : whoInp.value.trim(), pers: persBox.checked, orderno: persBox.checked ? orderInp.value.trim() : '', voices: !!voiceBox?.checked };
   let r;
   try {
-    r = await api('share_create', {}, group ? { kind: 'group', ref: group, days: act, note } : folder ? { kind: 'folder', ref: folder, days: act, note }
-      : list ? { kind: 'list', ref: String(list.id), days: act, note } : { kind: 'file', ref: file.key || file.sha1, days: act, note });
+    r = await api('share_create', {}, group ? { kind: 'group', ref: group, days: act, ...who } : folder ? { kind: 'folder', ref: folder, days: act, ...who }
+      : list ? { kind: 'list', ref: String(list.id), days: act, ...who } : { kind: 'file', ref: file.key || file.sha1, days: act, ...who });
   } catch (e) { return toast(e.message); }
   const title = group || (folder ? folderName : list ? list.name : file.title);
-  await linkDialog({ token: r.token, kind: group ? 'group' : folder ? 'folder' : list ? 'list' : 'file', title, expires: r.expires, recipients: r.recipients || [] }, r.existing);
+  if (r.pers && !(await personalizeShare({ token: r.token, title }))) {
+    if (!r.existing) await api('share_delete', {}, { token: r.token }).catch(() => {});
+    return toast('Nichts freigegeben');
+  }
+  await linkDialog({ token: r.token, kind: group ? 'group' : folder ? 'folder' : list ? 'list' : 'file', title, expires: r.expires, recipients: r.recipients || [], rgroup: r.rgroup, holder: r.holder || '', voices: r.voices }, r.existing);
+}
+
+/** Personalisierte Freigabe: alle Dateien stempeln, die noch keine Kopie haben (auch später Dazugekommenes) */
+async function personalizeShare(s) {
+  let close = () => {};
+  const st = h('p', {}, 'Wird vorbereitet …');
+  const dlg = dialog((done) => { close = done; return [h('h3', {}, `„${s.title}“ wird personalisiert`), st,
+    h('p', { class: 'hint' }, 'Bitte die Notenmappe so lange offen lassen. Jede Datei wird hier bei dir beschriftet und dann hochgeladen.')]; });
+  let res = null, err = null;
+  try {
+    const plan = await api('share_stamp_list', {}, { token: s.token });
+    // viel auf einmal? Vorher zeigen, was hinausgeht (ganze Hefte, viele Dateien, große Datenmenge)
+    const todo = plan.files.filter((f) => !f.done);
+    const part = (f) => (f.pages && f.npages ? f.pages.length / f.npages : 1);
+    const mb = Math.round(todo.reduce((a, f) => a + f.size * part(f), 0) / 1e6);
+    const books = todo.filter((f) => !f.pages && f.npages >= 30);
+    if (todo.length > 25 || mb > 60 || books.length) {
+      close();
+      await dlg;
+      const ok = await dialog((done) => [h('h3', {}, 'Das ist viel – wirklich alles freigeben?'),
+        h('p', {}, `„${s.title}“ umfasst ${todo.length === 1 ? '1 Datei' : todo.length + ' Dateien'} mit etwa ${Math.max(1, mb)} MB. Für jede wird eine eigene Fassung mit dem Namen erstellt und am Server gespeichert.`),
+        books.length ? h('p', { class: 'warn' }, (books.length === 1 ? 'Darunter ist ein ganzes Heft: ' : `Darunter sind ${books.length} ganze Hefte: `)
+          + books.slice(0, 6).map((f) => `${f.name} (${f.npages} Seiten)`).join(', ') + (books.length > 6 ? ' …' : '') + '.') : null,
+        todo.some((f) => f.pages) ? h('p', { class: 'hint' }, 'Von Stücken aus einem Heft gehen nur die Seiten des Stücks hinaus, nicht das ganze Heft.') : null,
+        plan.voices ? h('p', { class: 'hint' }, 'Zu jedem Stück gehen auch die Stimmen für andere Instrumente mit (so hast du es bei der Freigabe gewählt).') : null,
+        h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
+          h('button', { class: 'btn primary', onclick: () => done(true) }, 'Ja, personalisieren'))].filter(Boolean));
+      if (!ok) return false;
+      return personalizeRun(s, plan);
+    }
+    const { personalize } = await import('./stempel.js');
+    res = await personalize(plan, (i, n, name) => { st.textContent = `Datei ${i} von ${n}: ${name}`; });
+  } catch (e) { err = e; }
+  close();
+  await dlg;
+  return personalizeDone(res, err);
+}
+
+/** nach der Rückfrage: stempeln mit Fortschrittsanzeige */
+async function personalizeRun(s, plan) {
+  let close = () => {};
+  const st = h('p', {}, 'Wird vorbereitet …');
+  const dlg = dialog((done) => { close = done; return [h('h3', {}, `„${s.title}“ wird personalisiert`), st,
+    h('p', { class: 'hint' }, 'Bitte die Notenmappe so lange offen lassen. Jede Datei wird hier bei dir beschriftet und dann hochgeladen.')]; });
+  let res = null, err = null;
+  try {
+    const { personalize } = await import('./stempel.js');
+    res = await personalize(plan, (i, n, name) => { st.textContent = `Datei ${i} von ${n}: ${name}`; });
+  } catch (e) { err = e; }
+  close();
+  await dlg;
+  return personalizeDone(res, err);
+}
+
+async function personalizeDone(res, err) {
+  if (err) { toast('Personalisieren nicht möglich: ' + err.message, 6000); return true; }
+  if (res.failed.length) {
+    await dialog((done) => [h('h3', {}, 'Nicht alles konnte personalisiert werden'),
+      h('p', {}, `${res.failed.length === 1 ? 'Diese Datei ist' : 'Diese Dateien sind'} über den Link gesperrt, damit kein Original ohne Namen hinausgeht:`),
+      h('ul', {}, ...res.failed.map((f) => h('li', {}, `${f.name} – ${f.why}`))),
+      h('p', { class: 'hint' }, 'Später noch einmal versuchen: unter „Freigaben“ bei diesem Link „🖋 Personalisieren“ antippen.'),
+      h('div', { class: 'btns' }, h('button', { class: 'btn primary', onclick: () => done() }, 'Verstanden'))]);
+  } else toast(res.done ? (res.done === 1 ? '1 Datei personalisiert' : `${res.done} Dateien personalisiert`) : res.total ? 'Alles ist schon personalisiert' : 'Hier gibt es nichts zu personalisieren (nur Videos oder Ton)', 4000);
+  return true;
 }
 
 async function showShares() {
@@ -1892,24 +2036,41 @@ async function showShares() {
   $('count').textContent = `${list.length} Links`;
   if (!list.length && !groups.length) return $('results').replaceChildren(h('div', { class: 'empty' }, 'Noch keine Freigabe-Links. Über „🔗 Freigabe“ bei einem Stück, einer Mappe oder einem Ordner erstellen. Eine ganze Sammelmappe: links aufklappen, „Sammelmappe freigeben“.'));
   const left = (s) => (s.expires ? Math.ceil((new Date(s.expires.replace(' ', 'T') + 'Z') - Date.now()) / 86400000) : null);
+  // hinter dem Titel: für wen (Name) und Bemerkung
+  const forWho = (s) => [s.holder && !s.rgroup ? 'für ' + s.holder : '', s.note].filter(Boolean).join(' · ');
   const row = (s) => {
     const url = shareUrl(s.token);
     const d = left(s), expired = d !== null && d <= 0;
+    // Titel antippen: das Freigegebene in der App öffnen (Mappe, Ordner, Stück; Sammelmappe: ihre erste Mappe)
+    const open = s.gone ? null : () => {
+      if (s.kind === 'list') setView({ type: 'list', id: String(s.ref) });
+      else if (s.kind === 'folder') setView({ type: 'folder', id: s.ref });
+      else if (s.kind === 'group') { grpOpen.add(s.ref); saveGrpOpen(); setView({ type: 'list', id: String(s.lists[0]) }); }
+      else if (s.item) openDetail(s.item);
+    };
     return h('div', { class: 'row', style: 'cursor:default' },
       h('div', { class: 'thumb' }, s.kind === 'list' ? '☰' : s.kind === 'group' ? '📂' : s.kind === 'folder' ? '📁' : '♫'),
       h('div', { class: 'r-main' },
-        h('div', { class: 'r-title' }, s.title, s.note ? h('span', { class: 'muted', style: 'font-weight:normal' }, ' – ' + s.note) : null),
+        h('div', { class: 'r-title' },
+          open ? h('a', { class: 'sh-open', href: '#', title: 'Ansehen, was freigegeben ist', onclick: (e) => { e.preventDefault(); open(); } }, s.title) : s.title,
+          forWho(s) ? h('span', { class: 'muted', style: 'font-weight:normal' }, ' – ' + forWho(s)) : null),
+        s.what ? h('div', { class: 'r-sub' + (s.gone ? ' sh-soon' : ''), title: s.what }, (s.kind === 'file' && !s.gone ? '📁 ' : '') + s.what) : null,
         h('div', { class: 'r-sub' }, h('span', { class: 'badge' }, s.kind === 'list' ? 'Mappe' : s.kind === 'group' ? 'Sammelmappe' : s.kind === 'folder' ? 'Ordner' : 'Datei'),
           h('span', { class: expired || (d !== null && d <= 7) ? 'sh-soon' : '' },
             expired ? 'abgelaufen' : d === null ? 'unbegrenzt' : d <= 7 ? (d === 1 ? 'läuft morgen ab' : `läuft in ${d} Tagen ab`) : 'gültig bis ' + fmtShareDate(s.expires)),
-          h('span', {}, `${s.hits}× geöffnet`))),
+          h('span', {}, `${s.hits}× geöffnet`),
+          s.voices && (s.kind === 'list' || s.kind === 'group') ? h('span', { class: 'badge', title: 'Zu jedem Stück gehen auch die Stimmen für andere Instrumente mit' }, '🎻 mit Stimmen') : null,
+          s.pers ? h('span', { class: 'badge', title: 'Name, Bestellnummer und Zeitpunkt stehen auf jeder Seite' }, '🖋 personalisiert') : null,
+          s.pers && s.orderno ? h('span', {}, 'Bestellung ' + s.orderno) : null,
+          s.pers && s.pcode ? h('span', { title: 'Prüfcode dieser Freigabe – steht auch in den Noten' }, s.pcode) : null)),
       h('button', { class: 'btn sm', onclick: async () => { await navigator.clipboard.writeText(url); toast('Link kopiert'); } }, 'Kopieren'),
       h('button', { class: 'btn sm', title: 'Länger gültig machen – der Link bleibt derselbe, niemand braucht einen neuen', onclick: () => extendShare(s) }, expired ? '⏳ Wieder gültig machen' : '⏳ Verlängern'),
       expired ? null : h('button', { class: 'btn sm', title: 'Per E-Mail senden, Empfänger oder Gruppe eintragen', onclick: async () => { await recipientsDialog(s); showShares(); } },
         s.recipients?.length ? `✉ ${s.recipients.length}` : '✉ E-Mail'),
       h('button', { class: 'btn sm', title: 'Neuen Link erstellen – der bisherige funktioniert dann nicht mehr (z. B. wenn jemand die Gruppe verlassen hat)',
         onclick: async () => { await renewShare(s); showShares(); } }, '🔄 Neuer Link'),
-      h('button', { class: 'btn sm', title: 'Bemerkung ändern', onclick: () => editShareNote(s) }, '✎ Bemerkung'),
+      h('button', { class: 'btn sm', title: 'Ändern, für wen der Link ist, und die Bemerkung dazu', onclick: () => editShareNote(s) }, '✎ Für wen'),
+      s.pers && !s.gone ? h('button', { class: 'btn sm', title: 'Neu dazugekommene Stücke ebenfalls personalisieren', onclick: async () => { await personalizeShare(s); showShares(); } }, '🖋 Personalisieren') : null,
       h('button', { class: 'btn sm danger', onclick: async () => { await api('share_delete', {}, { token: s.token }); showShares(); } }, 'Löschen'));
   };
   const out = [];
@@ -1933,12 +2094,18 @@ async function showShares() {
     if (!people.has(k)) people.set(k, { ...r, shares: [] });
     people.get(k).shares.push(s);
   }
+  // nur ein Name eingetragen (ohne E-Mail): steht ebenfalls bei der Person
+  for (const s of list) if (!s.rgroup && !(s.recipients || []).length && s.holder) {
+    const k = [...people.keys()].find((x) => (people.get(x).n || '').toLowerCase() === s.holder.toLowerCase()) || 'n:' + s.holder.toLowerCase();
+    if (!people.has(k)) people.set(k, { n: s.holder, e: '', shares: [] });
+    people.get(k).shares.push(s);
+  }
   for (const pr of [...people.values()].sort((x, y) => (x.n || x.e).localeCompare(y.n || y.e, 'de'))) {
-    out.push(h('div', { class: 'sh-head' }, h('span', {}, `👤 ${pr.n || pr.e}`), pr.n ? h('span', { class: 'muted' }, pr.e) : null));
+    out.push(h('div', { class: 'sh-head' }, h('span', {}, `👤 ${pr.n || pr.e}`), pr.n && pr.e ? h('span', { class: 'muted' }, pr.e) : null));
     out.push(...pr.shares.map(row));
   }
   // 3. Links, bei denen niemand eingetragen ist
-  const rest = list.filter((s) => !s.rgroup && !(s.recipients || []).length);
+  const rest = list.filter((s) => !s.rgroup && !(s.recipients || []).length && !s.holder);
   if (rest.length) {
     if (out.length) out.push(h('div', { class: 'sh-head' }, h('span', {}, 'Ohne eingetragene Empfänger')));
     out.push(...rest.map(row));
@@ -2055,15 +2222,17 @@ function openGroupMail(g, shares, recips) {
 
 /** Bemerkung einer Freigabe ändern (z. B. „für Franz“) */
 async function editShareNote(s) {
-  const note = await dialog((done) => {
-    const inp = h('input', { type: 'text', maxlength: 200, value: s.note || '', placeholder: 'z. B. für Franz', onkeydown: (e) => e.key === 'Enter' && done(inp.value) });
-    setTimeout(() => inp.focus(), 50);
-    return [h('h3', {}, 'Bemerkung zur Freigabe'), h('p', { class: 'hint' }, s.title + ' – nur für dich sichtbar'), inp,
+  const res = await dialog((done) => {
+    const ok = () => done({ note: inp.value.trim(), ...(who ? { holder: who.value.trim() } : {}) });
+    // Freigabe an eine Gruppe: „für wen“ ist die Gruppe (ändern über „✉“)
+    const who = s.rgroup || s.pers ? null : h('input', { type: 'text', maxlength: 100, value: s.holder || '', placeholder: 'Für wen? Name, z. B. Franz Huber', onkeydown: (e) => e.key === 'Enter' && ok() });
+    const inp = h('input', { type: 'text', maxlength: 200, value: s.note || '', placeholder: 'Bemerkung, z. B. für die Probe am Freitag', onkeydown: (e) => e.key === 'Enter' && ok() });
+    return [h('h3', {}, 'Für wen ist die Freigabe?'), h('p', { class: 'hint' }, s.title + ' – nur für dich sichtbar'), who, inp,
       h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'),
-        h('button', { class: 'btn primary', onclick: () => done(inp.value) }, 'Speichern'))];
+        h('button', { class: 'btn primary', onclick: ok }, 'Speichern'))].filter(Boolean);
   });
-  if (note === null || note === undefined) return;
-  try { await api('share_note', {}, { token: s.token, note: note.trim() }); showShares(); } catch (e) { toast(e.message); }
+  if (!res) return;
+  try { await api('share_note', {}, { token: s.token, ...res }); showShares(); } catch (e) { toast(e.message); }
 }
 
 // --------------------------------------------------------------- Freigabe per E-Mail, Empfänger merken
@@ -2077,7 +2246,7 @@ function shareMailText(s, url) {
   return [
     'Servus,', '',
     `hier ist ${what} aus meiner Notenmappe:`, url, '',
-    s.kind === 'list' || s.kind === 'group' ? 'Beim ersten Öffnen wählst du dein Instrument, dann siehst du jedes Stück mit deiner Stimme.' : null,
+    (s.kind === 'list' || s.kind === 'group') && s.voices ? 'Beim ersten Öffnen wählst du dein Instrument, dann siehst du jedes Stück mit deiner Stimme.' : null,
     'Du brauchst dafür kein Konto und musst nichts installieren.',
     s.expires ? `Der Link ist gültig bis ${fmtShareDate(s.expires)}.` : null,
     '', 'Viele Grüße',
@@ -2162,7 +2331,7 @@ async function recipientsDialog(s) {
       warn.textContent = `Entfernt: ${removed.map((r) => r.n || r.e).join(', ')}. Damit der Link bei ihnen nicht mehr geht, bekommen alle anderen einen neuen Link – der alte wird gesperrt.`;
     };
     const warn = h('p', { class: 'warn', hidden: true });
-    if (!rows.length) rows.push({ n: '', e: '' });
+    if (!rows.length) rows.push({ n: s.holder || '', e: '' });
     const pick = h('select', { onchange: () => { gid = +pick.value; drawActs(); } },
       h('option', { value: 0 }, 'Einzelne Personen'), ...groups.map((g) => h('option', { value: g.id }, `👥 Gruppe: ${g.name}`)));
     pick.value = String(gid);
