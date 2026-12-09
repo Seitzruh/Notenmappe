@@ -8,6 +8,55 @@ Größe der Sammlung einige Minuten bis mehrere Stunden läuft (unbeaufsichtigt)
 
 ---
 
+## Einfacher mit Claude Code
+
+Alles in dieser Anleitung kannst du selbst machen, Schritt für Schritt wie beschrieben. Wenn du
+[Claude Code](https://claude.com/claude-code) hast (kostenpflichtig, läuft am PC), geht es einfacher:
+Du sagst Claude Code in normalem Deutsch, was du willst, und es erledigt Einrichten, Einlesen und
+Hochladen für dich. Die Notenmappe ist selbst vollständig so entstanden.
+
+Das bringt zwei Vorteile gegenüber dem reinen Einlesen:
+
+- **Fotos und Scans:** Claude Code sieht sich ein Blatt an und erkennt Titel, Tanzart und Verfasser auch
+  dort, wo die eingebaute Texterkennung nichts Brauchbares liefert (Handschrift, schiefe Fotos, verschnörkelte Titel).
+- **Hefte und Liederbücher:** Claude Code erstellt ein sauberes Inhaltsverzeichnis, auch wenn im Heft
+  keines gedruckt ist oder das gedruckte nicht zu den Seiten passt. So findest du jedes einzelne Stück.
+  In der [Demo](https://notenmappe.kisimpel.de) ist ein Liederbuch mit über 1000 Liedern so erschlossen.
+
+So gehst du vor: Schritt 0 bis 2 dieser Anleitung erledigen (Webspace besorgen, Notenmappe
+herunterladen), dann Claude Code im Ordner der Notenmappe starten und diesen Text eingeben.
+Du musst nichts daran anpassen – Claude Code fragt dich nach allem, was es braucht:
+
+```text
+Richte mir die Notenmappe ein. Lies dazu zuerst CLAUDE.md, README.md und docs/ERSTEINRICHTUNG.md.
+
+Frag mich zuerst nach allem, was du von mir brauchst, eins nach dem anderen und in einfachen
+Worten: wo meine Noten am PC liegen, die Adresse meines Webspace und die Zugangsdaten dazu
+(Server, Benutzer, Ordner). Sag mir jeweils, wo ich die Angabe finde.
+
+1. Sieh dir meine Sammlung an und schlage mir vor, welche Hauptordner es geben soll.
+   Frag nach, bevor du etwas festlegst.
+2. Richte alles ein (Werkzeuge, Sammlungsordner, Anmeldung, Webspace). Passwörter gebe ich selbst
+   ein – sag mir, wann und wo.
+3. Lies die Sammlung ein. Meine Originale darfst du nur lesen, nie ändern, umbenennen oder löschen.
+4. Prüfe danach das Ergebnis: Wo ein Stück keinen brauchbaren Titel hat (Fotos, Scans), sieh dir das
+   Blatt an und trag den richtigen Titel ein. Bei Heften und Liederbüchern prüfe das
+   Inhaltsverzeichnis und erstelle ein besseres, wo Stücke fehlen oder Seiten nicht stimmen.
+   Zeig mir bei jedem Heft kurz, was du geändert hast.
+5. Lade alles auf den Webspace hoch und prüfe, ob die Seite läuft. Schreib am Server nur in den
+   Ordner der Notenmappe.
+6. Erklär mir zum Schluss in drei Sätzen, wie ich später neue Noten dazubekomme.
+```
+
+Später reicht dann ein Satz wie „Ich habe neue Noten im Ordner Griffschrift, lies sie ein und lade
+sie hoch“. Deine Zugangsdaten bleiben dabei auf deinem PC, in denselben Dateien wie beim Einrichten von Hand.
+
+> **Gut zu wissen:** Claude Code liest dabei deine Noten, um Titel und Inhalt zu erkennen. Die Seiten
+> gehen dafür an den Dienst von Anthropic. Bei einer großen Sammlung kann das Durchsehen aller Fotos
+> und Hefte dein Kontingent spürbar belasten – sag dann z. B. „erst nur den Ordner Griffschrift“.
+
+---
+
 ## 0. Was du brauchst
 
 | | |

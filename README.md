@@ -83,6 +83,10 @@ Kurzfassung:
 4. `Webspace aktualisieren.bat`: per FTP (oder SSH) hochladen, danach immer nur Geändertes
 5. Im Alltag: `Alles aktualisieren.bat` gleicht PC und Webspace in beide Richtungen ab
 
+**Mit [Claude Code](https://claude.com/claude-code) geht es einfacher:** Du sagst, was du willst, und Claude Code richtet ein, liest ein und lädt hoch.
+Es erkennt Titel auf Fotos besser und erstellt für Hefte und Liederbücher saubere Inhaltsverzeichnisse.
+Einen fertigen Text zum Eingeben findest du in der [Ersteinrichtung](docs/ERSTEINRICHTUNG.md#einfacher-mit-claude-code).
+
 ## Ordner, Suche, Mappen: drei Sichten auf dieselben Noten
 
 Die Notenmappe zeigt deine Stücke auf drei Arten. Es sind immer dieselben Dateien, nur anders sortiert.
