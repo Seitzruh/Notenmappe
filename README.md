@@ -7,6 +7,21 @@ den Startbildschirm legen. Auch offline funktioniert sie.
 
 Kostenlos. Sie läuft auf deinem eigenen, günstigen PHP-Webspace, deshalb bleiben deine Noten bei dir.
 
+### Ausprobieren
+
+Eine Demo zum Anschauen gibt es unter **[notenmappe.kisimpel.de](https://notenmappe.kisimpel.de)**, ohne
+Anmeldung. Du kannst suchen, blättern, Mappen anlegen, bewerten und freigeben; Hochladen und Ändern sind
+dort abgeschaltet, und jede Nacht wird alles zurückgesetzt.
+
+Die Liedtexte in der Demo stammen aus der Sammlung *„Lieder für den Alltag – Sammlung der 1000
+meistgesungenen Lieder im deutschsprachigen Raum“*, bearbeitet von Dr. Josef Siegele, Ried im Oberinntal.
+Herzlichen Dank für die freundliche Genehmigung.
+
+Die Noten, die Griffschrift und die Liedblätter mit Gitarrengriffen in der Demo beruhen auf der freien
+[Ebersberger Liedersammlung](https://ebersberger-liedersammlung.de/doku.php/start). Die Griffschrift für die Steirische
+Harmonika wurde daraus mit dem freien [Griffschrift-Wandler](https://jpascher.github.io/Harmonikabau/griffschrift-wandler/)
+von Johann Pascher erzeugt.
+
 ### Wofür?
 
 Fast jeder Musiker hat seine Noten irgendwo verstreut: PDFs am PC, Fotos am Handy, Hefte im Regal,

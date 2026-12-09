@@ -26,6 +26,15 @@ if ($a === 'share_view') {
 }
 
 require_login();
+// Demo-Betrieb: nur ansehen, Mappen, Favoriten, Bewertungen, Notizzettel und Freigaben – alles andere ist gesperrt
+const DEMO_ACTIONS = ['info', 'folder_files', 'parts', 'folders', 'search', 'file', 'opened', 'rate', 'note_get', 'note_set',
+    'star', 'toc_get', 'lists', 'list_create', 'list_rename', 'list_delete', 'list_group', 'group_rename', 'list_has',
+    'lists_reorder', 'list_items', 'list_add', 'list_text_add', 'list_remove', 'list_reorder', 'item_update',
+    'share_create', 'share_extra', 'share_recipients', 'share_renew', 'share_extend', 'share_groups', 'share_note',
+    'shares', 'share_delete', 'trash'];
+if (demo()) {
+    if (!in_array($a, DEMO_ACTIONS, true)) json_out(['error' => 'Das geht in der Demo nicht – hier kann man nur ansehen, Mappen anlegen, bewerten und freigeben.'], 403);
+}
 $U = udb();
 $I = idx();
 
@@ -105,7 +114,8 @@ switch ($a) {
             'tags' => $tags,
             'lists' => lists_overview(),
             'stars' => (int)$U->query('select count(*) from stars where user=' . $U->quote(ukey()))->fetchColumn(),
-            'auth' => auth_enabled(),
+            'auth' => auth_enabled() && !demo(),
+            'demo' => demo() ? (string)(cfg('demo')['text'] ?? '') : null,   // Hinweis für das Band oben (Demo-Betrieb)
             'user' => current_user(),
             'ukey' => ukey(),
             'admin' => user_can('admin'),
@@ -648,7 +658,7 @@ switch ($a) {
         $holder = $rg ? '' : mb_substr(trim((string)$p('holder', '')), 0, 100);
         // gleiche Freigabe (gleiche Bemerkung, für denselben) gibt es schon und ist noch gültig? Dann denselben Link zeigen
         // personalisieren: Name bzw. Gruppe, Bestellnummer und Zeitpunkt kommen auf jede Seite (stempelt der Browser, siehe stempel.js)
-        $pers = $p('pers') ? 1 : 0;
+        $pers = $p('pers') && !demo() ? 1 : 0;   // Demo: nicht personalisieren (legt Dateien am Server ab)
         $orderno = $pers ? mb_substr(trim((string)$p('orderno', '')), 0, 60) : '';
         if ($pers && !$rg && $holder === '' && $orderno === '') json_out(['error' => 'Zum Personalisieren bitte einen Namen, eine Gruppe oder eine Bestellnummer angeben'], 400);
         // Mappe: auch die Stimmen für andere Instrumente mitgeben? (sonst nur, was in der Mappe liegt)

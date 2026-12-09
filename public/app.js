@@ -248,6 +248,11 @@ async function loadInfo() {
   $('appName').textContent = S.info.app_name;
   document.title = S.info.app_name;
   $('builtAt').textContent = S.info.built_at ? 'Stand ' + S.info.built_at : '';
+  // Demo-Betrieb: Band über der Suche (was geht, woher die Stücke stammen)
+  if (S.info.demo != null && !$('demoBar')) {
+    $('main').prepend(h('div', { id: 'demoBar' }, h('b', {}, 'Demo'),
+      h('span', {}, ' – zum Ausprobieren: suchen, blättern, Mappen anlegen, bewerten, freigeben. Jede Nacht wird alles zurückgesetzt. ' + S.info.demo)));
+  }
   renderNav();
 }
 
@@ -1918,7 +1923,7 @@ async function shareDialog(file, list = null, folder = null, group = null) {
     h('datalist', { id: 'dl-holder' }, ...names.map((n) => h('option', { value: n }))),
     noteInp,
     voiceBox ? h('label', { class: 'up-opt', title: 'Alles, was in deiner Notenmappe zum selben Stück gehört – z. B. die Geigenstimme oder dasselbe Lied aus einem Heft' }, voiceBox, voiceTxt) : null,
-    h('label', { class: 'up-opt' }, persBox, ' Noten personalisieren (Name auf jeder Seite)'),
+    S.info.demo != null ? null : h('label', { class: 'up-opt' }, persBox, ' Noten personalisieren (Name auf jeder Seite)'),
     orderInp,
     persHint,
     h('div', { class: 'pick' },

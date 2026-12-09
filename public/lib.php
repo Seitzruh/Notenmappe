@@ -62,11 +62,50 @@ function create_empty_index(string $path): void
     ");
 }
 
+/**
+ * Demo-Betrieb (in config.php: 'demo' => ['text' => 'Hinweis im Band oben']):
+ * Jeder Besucher ist ohne Anmeldung der Benutzer „gast“ – er darf ansehen, Mappen anlegen, bewerten und freigeben,
+ * aber nichts hochladen, ändern oder löschen (siehe DEMO_ACTIONS in api.php). Einmal am Tag wird alles zurückgesetzt.
+ */
+function demo(): bool
+{
+    return (bool)cfg('demo');
+}
+
+const DEMO_USER = 'gast';
+const DEMO_OWNER = 'besitzer';
+
+/**
+ * Demo: einmal am Tag (beim ersten Aufruf) den Ausgangsstand user.demo.db über user.db legen –
+ * auch dann, wenn ein neuer Ausgangsstand hochgeladen wurde. Braucht kein cron.
+ */
+function demo_reset(string $path): void
+{
+    $tpl = dirname($path) . '/user.demo.db';
+    if (!is_file($tpl)) return;
+    $mark = $path . '.tag';
+    $want = date('Y-m-d') . ' ' . filemtime($tpl);
+    if (is_file($path) && @file_get_contents($mark) === $want) return;
+    $lock = @fopen($mark . '.lock', 'c');
+    if (!$lock || !flock($lock, LOCK_EX)) return;
+    clearstatcache();
+    if (!is_file($path) || @file_get_contents($mark) !== $want) {
+        if (@copy($tpl, $path . '.neu')) {
+            foreach (['-wal', '-shm'] as $x) @unlink($path . $x);
+            rename($path . '.neu', $path);
+            file_put_contents($mark, $want);
+        }
+    }
+    flock($lock, LOCK_UN);
+    fclose($lock);
+}
+
 function udb(): PDO
 {
     static $db = null;
     if ($db === null) {
         $path = cfg('user_db');
+        if (demo()) demo_reset($path);
         $db = new PDO('sqlite:' . $path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
         $db->exec('PRAGMA journal_mode=WAL');
@@ -328,6 +367,7 @@ function start_session(): void
 /** Besitzer der Notenmappe: erster Benutzer in der Konfiguration (lokal ohne Anmeldung: 'lokal') */
 function owner_user(): string
 {
+    if (demo()) return DEMO_OWNER;
     if (!auth_enabled()) return 'lokal';
     return (string)(array_key_first(cfg('auth')['users'] ?? []) ?? '');
 }
@@ -360,11 +400,13 @@ function own_list(int $id): void
 
 function auth_enabled(): bool
 {
+    if (demo()) return true;   // Rechte gelten wie bei einem angemeldeten Gast
     return (bool)(cfg('auth')['enabled'] ?? false);
 }
 
 function current_user(): ?string
 {
+    if (demo()) return DEMO_USER;
     if (!auth_enabled()) {
         return 'lokal';
     }
@@ -384,6 +426,11 @@ function all_users(): array
     static $all = null;
     if ($all !== null) return $all;
     $all = [];
+    if (demo()) {
+        // Anmelden geht in der Demo nicht (kein Passwort hinterlegt); der Gast hat keine besonderen Rechte
+        $none = ['hash' => '', 'admin' => false, 'see_all' => false, 'upload' => false, 'source' => 'config', 'owner' => false];
+        return $all = [DEMO_OWNER => ['owner' => true] + $none, DEMO_USER => $none];
+    }
     $owner = owner_user();
     foreach (cfg('auth')['users'] ?? [] as $n => $hash) {
         $all[$n] = ['hash' => $hash, 'admin' => $n === $owner, 'see_all' => $n === $owner, 'upload' => $n === $owner, 'source' => 'config', 'owner' => $n === $owner];

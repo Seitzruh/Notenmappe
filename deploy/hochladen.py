@@ -84,7 +84,10 @@ def valid_hash(h):
 
 
 def server_config(ziel, sources, probe=False) -> Path:
-    if not ZUGANG_FILE.exists():
+    demo = ziel.get('demo')
+    if demo:
+        users = {}          # Demo: Besucher kommen ohne Anmeldung hinein (siehe demo() in public/lib.php)
+    elif not ZUGANG_FILE.exists():
         if not probe:
             fail('Kein Zugang festgelegt – zuerst "Einrichten.bat" (oder "deploy\\Passwort setzen.bat") ausführen.')
         users = {'probe': 'x'}
@@ -101,6 +104,9 @@ def server_config(ziel, sources, probe=False) -> Path:
     txt = (DEPLOY / 'config.server.php').read_text(encoding='utf-8')
     txt = (txt.replace('__USERS__', php_users).replace('__SOURCES__', php_src)
            .replace('__APP_NAME__', q(ziel.get('app_name') or 'Notenmappe')))
+    if demo:
+        hint = demo.get('text', '') if isinstance(demo, dict) else ''
+        txt = txt.replace("    'auth' => [", f"    'demo' => ['text' => {q(hint)}],\n    'auth' => [", 1)
     tmp = Path(tempfile.gettempdir()) / 'notenmappe_config_server.php'
     tmp.write_text(txt, encoding='utf-8', newline='\n')
     return tmp
@@ -145,7 +151,12 @@ def local_listing(ziel, with_userdb: bool, probe=False):
     # Zuordnung alt → neu für am PC umgewandelte Bilder (indexer/png_zu_jpg.py); der Server hängt damit Mappen usw. um
     if (DATA / 'png_umwandlung.json').exists():
         m['_data/umwandlung.json'] = DATA / 'png_umwandlung.json'
-    if with_userdb and (DATA / 'user.db').exists():
+    # Demo: Ausgangsstand, auf den der Server jeden Tag zurücksetzt (user.db legt er daraus selbst an)
+    if ziel.get('demo'):
+        if (DATA / 'user.demo.db').exists():
+            checkpoint(DATA / 'user.demo.db')
+            m['_data/user.demo.db'] = DATA / 'user.demo.db'
+    elif with_userdb and (DATA / 'user.db').exists():
         checkpoint(DATA / 'user.db')
         m['_data/user.db'] = DATA / 'user.db'
     return m
@@ -427,9 +438,19 @@ def main():
     ap.add_argument('--probe', action='store_true', help='nur anzeigen, nichts übertragen')
     ap.add_argument('--userdb', action='store_true', help='user.db vom PC überschreibt die am Server')
     ap.add_argument('--ohne-loeschen', action='store_true', help='am Server nichts löschen')
+    ap.add_argument('--ziel', metavar='NAME', help='anderes Ziel aus deploy/ziel.NAME.local.json, z. B. eine Demo '
+                    '(dort "daten": Ordner mit index.db, files, thumbs und config.json statt data/)')
     a = ap.parse_args()
+    if a.ziel:
+        global ZIEL_FILE, DATA, INDEX_CFG
+        ZIEL_FILE = DEPLOY / f'ziel.{a.ziel}.local.json'
 
     z = load_ziel()
+    if z.get('daten'):
+        DATA = (ROOT / z['daten']).resolve()
+        INDEX_CFG = DATA / 'config.json'
+        if not DATA.is_dir():
+            fail(f'Der Ordner {DATA} fehlt ("daten" in {ZIEL_FILE.name}).')
     if not upload_sources():
         print('Hinweis: Keine Sammlung eingelesen (indexer/config.json fehlt oder leer) – es wird nur die App übertragen.\n'
               '         Noten können dann im Browser hochgeladen werden.')
