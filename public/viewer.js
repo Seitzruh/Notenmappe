@@ -175,12 +175,31 @@ export function initViewer({ onOpen, onShare, onStar, onAddToList, onEdit, onRat
   });
 }
 
+// Bildschirm wach halten, solange Noten offen sind – sonst wird das Tablet mitten im Stück dunkel.
+// Der Browser gibt die Sperre von selbst frei, wenn die Seite in den Hintergrund geht; beim Zurückkommen neu holen.
+let wake = null;
+async function stayAwake() {
+  if (wake || el.hidden || document.visibilityState !== 'visible' || !navigator.wakeLock) return;
+  try {
+    wake = await navigator.wakeLock.request('screen');
+    wake.addEventListener('release', () => { wake = null; });
+    if (el.hidden) maySleep();   // inzwischen wieder geschlossen
+  } catch { /* z. B. Stromsparmodus: dann eben ohne */ }
+}
+function maySleep() {
+  const w = wake;
+  wake = null;
+  w?.release().catch(() => {});
+}
+document.addEventListener('visibilitychange', stayAwake);
+
 export function openViewer(queue, idx = 0) {
   S.queue = queue.filter((x) => x && (x.url || x.kind === 'text'));
   if (!S.queue.length) return;
   S.idx = Math.max(0, Math.min(idx, S.queue.length - 1));
   if (el.hidden) history.pushState({ ...(history.state || {}), nmViewer: 1 }, '');
   el.hidden = false;
+  stayAwake();
   el.classList.remove('immersive');
   document.body.style.overflow = 'hidden';
   if (document.documentElement.requestFullscreen && matchMedia('(pointer: coarse)').matches) {
@@ -200,6 +219,7 @@ export function close() {
 
 function hide() {
   el.hidden = true;
+  maySleep();
   stage.replaceChildren();
   dropDoc();
   document.body.style.overflow = '';
