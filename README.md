@@ -40,18 +40,18 @@ Videos vom Lehrer im Chat. Die Notenmappe sammelt alles an einer Stelle und hat 
 
 ### So sieht es aus
 
-**Suchen** – mit den letzten Suchbegriffen und passenden Titeln, auch einzelne Stücke aus ganzen Heften:
+**Suchen** – mit passenden Titeln schon beim Tippen, auch einzelne Stücke aus ganzen Heften. Die Bilder stammen aus der Demo:
 
-![Suche mit Vorschlägen, Treffer aus ganzen Heften](docs/bilder/suche.jpg)
+![Suche nach „Tannenbaum“: Liedtext aus einem Heft, Noten, Gitarre und Griffschrift](docs/bilder/suche.jpg)
 
 **Eine Mappe für die Probe** – sortieren, offline speichern, für Mitspieler freigeben. Viele Mappen ordnest du
 in Sammelmappen, die sich links zuklappen lassen:
 
-![Mappe „Probe Dienstag“ in der Sammelmappe „Auftritte 2026“](docs/bilder/mappe.jpg)
+![Mappe „Hüttenabend“ in der Sammelmappe „Tirol“](docs/bilder/mappe.jpg)
 
 **Notizzettel über den Noten** – z. B. Kapo und Schlagmuster, verschiebbar, die Datei bleibt unverändert:
 
-![Gitarrenblatt mit gelbem Notizzettel](docs/bilder/notizzettel.jpg)
+![Liedblatt mit Akkorden und gelbem Notizzettel](docs/bilder/notizzettel.jpg)
 
 **So sehen es die Mitspieler** – ohne Konto, die Mappe in deiner Reihenfolge, mit Suche:
 

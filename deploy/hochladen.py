@@ -105,8 +105,10 @@ def server_config(ziel, sources, probe=False) -> Path:
     txt = (txt.replace('__USERS__', php_users).replace('__SOURCES__', php_src)
            .replace('__APP_NAME__', q(ziel.get('app_name') or 'Notenmappe')))
     if demo:
-        hint = demo.get('text', '') if isinstance(demo, dict) else ''
-        txt = txt.replace("    'auth' => [", f"    'demo' => ['text' => {q(hint)}],\n    'auth' => [", 1)
+        demo = demo if isinstance(demo, dict) else {}
+        links = ', '.join(f"['t' => {q(l['t'])}, 'u' => {q(l['u'])}]" for l in demo.get('links', []))
+        tipps = ', '.join(q(t) for t in demo.get('tipps', []))
+        txt = txt.replace("    'auth' => [", f"    'demo' => ['text' => {q(demo.get('text', ''))}, 'links' => [{links}], 'tipps' => [{tipps}]],\n    'auth' => [", 1)
     tmp = Path(tempfile.gettempdir()) / 'notenmappe_config_server.php'
     tmp.write_text(txt, encoding='utf-8', newline='\n')
     return tmp
@@ -156,6 +158,11 @@ def local_listing(ziel, with_userdb: bool, probe=False):
         if (DATA / 'user.demo.db').exists():
             checkpoint(DATA / 'user.demo.db')
             m['_data/user.demo.db'] = DATA / 'user.demo.db'
+        # vorbereitete Kopien für personalisierte Beispiel-Freigaben
+        if (DATA / 'uploads').exists():
+            for p in (DATA / 'uploads').rglob('*'):
+                if p.is_file():
+                    m['_data/uploads/' + p.relative_to(DATA / 'uploads').as_posix()] = p
     elif with_userdb and (DATA / 'user.db').exists():
         checkpoint(DATA / 'user.db')
         m['_data/user.db'] = DATA / 'user.db'

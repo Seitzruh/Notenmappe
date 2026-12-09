@@ -116,6 +116,8 @@ switch ($a) {
             'stars' => (int)$U->query('select count(*) from stars where user=' . $U->quote(ukey()))->fetchColumn(),
             'auth' => auth_enabled() && !demo(),
             'demo' => demo() ? (string)(cfg('demo')['text'] ?? '') : null,   // Hinweis für das Band oben (Demo-Betrieb)
+            'demo_links' => demo() ? array_values((array)(cfg('demo')['links'] ?? [])) : [],   // z. B. Impressum, Datenschutz: [['t' => Text, 'u' => Adresse]]
+            'demo_tips' => demo() ? array_values((array)(cfg('demo')['tipps'] ?? [])) : [],    // Vorschläge für die Begrüßung
             'user' => current_user(),
             'ukey' => ukey(),
             'admin' => user_can('admin'),

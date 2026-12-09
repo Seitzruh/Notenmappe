@@ -23,6 +23,18 @@ function h(tag, attrs = {}, ...kids) {
 const fmtSize = (b) => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
 const fmtDate = (t) => new Date(t * 1000).toLocaleDateString('de-AT');
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+// Demo-Betrieb: Was dort gesperrt ist, bleibt sichtbar, aber grau – der Besucher sieht, dass es die Funktion gibt
+const isDemo = () => S.info?.demo != null;
+function demoOff(el) {
+  el.classList.add('demo-off');
+  el.setAttribute('aria-disabled', 'true');
+  el.title = (el.title ? el.title + ' – ' : '') + 'in der Demo abgeschaltet';
+  el.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); toast('In der Demo abgeschaltet – in deiner eigenen Notenmappe geht das.', 3000); }, true);
+  return el;
+}
+/** Knopf nur mit Recht; in der Demo stattdessen grau und ohne Wirkung */
+const may = (ok, mk) => (ok ? mk() : isDemo() ? demoOff(mk()) : null);
+
 function toast(t, ms = 2200) {
   const e = $('toast');
   e.textContent = t;
@@ -249,9 +261,15 @@ async function loadInfo() {
   document.title = S.info.app_name;
   $('builtAt').textContent = S.info.built_at ? 'Stand ' + S.info.built_at : '';
   // Demo-Betrieb: Band über der Suche (was geht, woher die Stücke stammen)
-  if (S.info.demo != null && !$('demoBar')) {
+  if (isDemo() && !$('demoBar')) {
+    const links = (S.info.demo_links || []).flatMap((l) => [' · ', h('a', { href: l.u, target: '_blank', rel: 'noopener' }, l.t)]);
     $('main').prepend(h('div', { id: 'demoBar' }, h('b', {}, 'Demo'),
-      h('span', {}, ' – zum Ausprobieren: suchen, blättern, Mappen anlegen, bewerten, freigeben. Jede Nacht wird alles zurückgesetzt. ' + S.info.demo)));
+      h('span', {}, ' – zum Ausprobieren, jede Nacht wird alles zurückgesetzt. ' + S.info.demo + ' '),
+      h('button', { class: 'demo-help', onclick: () => demoHello() }, 'Was kann ich ausprobieren?'), ...links));
+    // beim ersten Besuch kurz zeigen, was man ausprobieren kann
+    let seen = false;
+    try { seen = !!localStorage.getItem('nm-demo-hallo'); localStorage.setItem('nm-demo-hallo', '1'); } catch { /* ohne Speicher: jedes Mal zeigen */ }
+    if (!seen) setTimeout(demoHello, 400);
   }
   renderNav();
 }
@@ -377,7 +395,7 @@ function renderNav() {
   const off = offlineLists();
   const nav = $('nav');
   const kids = [
-    I.can_upload ? h('button', { class: 'btn primary upload-btn', onclick: () => startUpload() }, '⬆ Noten hochladen') : null,
+    may(I.can_upload, () => h('button', { class: 'btn primary upload-btn', onclick: () => startUpload() }, '⬆ Noten hochladen')),
     navItem('🔍', 'Suche', null, { type: 'all' }),
     navItem('♥', 'Favoriten', I.stars || null, { type: 'stars' }),
     ...navSection('lists', 'Meine Mappen', h('button', { title: 'Neue Mappe', onclick: (e) => { e.stopPropagation(); newListDialog(); } }, '+'),
@@ -385,12 +403,12 @@ function renderNav() {
         : [h('div', { class: 'nav-i off' }, h('span', { class: 'ic' }), h('span', { class: 'lbl' }, 'noch keine – mit + anlegen'))]),
     ...(I.others_lists?.length ? navSection('others', 'Mappen der anderen', null,
       othersNavItems(I.others_lists, off)) : []),
-    ...navSection('folders', 'Ordner', I.can_upload ? h('button', { title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: (e) => { e.stopPropagation(); newSubfolder(''); } }, '+') : null,
+    ...navSection('folders', 'Ordner', may(I.can_upload, () => h('button', { title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: (e) => { e.stopPropagation(); newSubfolder(''); } }, '+')),
       [h('div', { class: 'tree', id: 'tree' })], { type: 'folders' }),
     ...navSection('more', 'Weiteres', null, [
       navItem('🔗', 'Freigaben', null, { type: 'shares' }),
-      I.admin && I.auth ? h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); usersDialog(); } },
-        h('span', { class: 'ic' }, '👥'), h('span', { class: 'lbl' }, 'Benutzer')) : null,
+      may(I.admin && I.auth, () => h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); usersDialog(); } },
+        h('span', { class: 'ic' }, '👥'), h('span', { class: 'lbl' }, 'Benutzer'))),
       navItem('🕘', 'Zuletzt geöffnet', null, { type: 'recent' }),
       I.uploads ? navItem('⬆', 'Neu hochgeladen', I.uploads, { type: 'uploads' }) : null,
       canOffline() ? navItem('📴', 'Offline gespeichert', packs().length || null, { type: 'offline' }) : null,
@@ -713,7 +731,7 @@ function renderHead() {
         S.ordering = !S.ordering; renderList();
       } }, S.ordering ? '✓ Reihenfolge fertig' : '↕ Reihenfolge'),
       h('button', { class: 'btn sm', title: 'Mitspieler sehen die Mappe über einen Link – ohne Konto', onclick: () => shareDialog(null, L) }, '🔗 Freigabe'),
-      !S.info.can_upload ? null : h('button', { class: 'btn sm', title: 'Noten hochladen und gleich in diese Mappe legen', onclick: () => startUpload([], { listId: L.id }) }, '⬆ Hochladen'),
+      may(S.info.can_upload, () => h('button', { class: 'btn sm', title: 'Noten hochladen und gleich in diese Mappe legen', onclick: () => startUpload([], { listId: L.id }) }, '⬆ Hochladen')),
       h('button', { class: 'btn sm', title: 'Stück ohne Noten als Hinweis eintragen (z. B. auswendig gespielt)', onclick: () => textItemDialog(null, L) }, '📝 Ohne Noten'),
       h('button', { class: 'btn sm', onclick: () => listMenu(L) }, '⋯'),
     );
@@ -777,7 +795,7 @@ function renderFolderBar() {
     bar.hidden = false;
     return bar.replaceChildren(...[
       h('div', { class: 'crumbs' }, h('button', { class: 'crumb on', disabled: true }, '🏠 Ordner')),
-      S.info.can_upload ? h('div', { class: 'crumbs' }, h('button', { class: 'btn sm', title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: () => newSubfolder('') }, '+ Hauptordner')) : null,
+      may(S.info.can_upload, () => h('div', { class: 'crumbs' }, h('button', { class: 'btn sm', title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: () => newSubfolder('') }, '+ Hauptordner'))),
     ].filter(Boolean));
   }
   if (v.type !== 'folder' || !v.id) { bar.hidden = true; return bar.replaceChildren(); }
@@ -800,13 +818,13 @@ function renderFolderBar() {
   bar.replaceChildren(...[
     h('div', { class: 'crumbs' }, h('button', { class: 'btn sm', title: 'Eine Ebene höher', onclick: () => setView(up) }, upIcon(), 'Ebene höher'), ...crumbs),
     h('div', { class: 'crumbs' },
-      S.info.can_upload ? h('button', { class: 'btn sm', title: 'Noten in diesen Ordner hochladen', onclick: () => startUpload([], { folder: v.id }) }, '⤒ Hier hochladen') : null,
-      S.info.can_upload ? h('button', { class: 'btn sm', title: 'Neuen Unterordner anlegen', onclick: () => newSubfolder(v.id) }, '+ Unterordner') : null,
+      may(S.info.can_upload, () => h('button', { class: 'btn sm', title: 'Noten in diesen Ordner hochladen', onclick: () => startUpload([], { folder: v.id }) }, '⤒ Hier hochladen')),
+      may(S.info.can_upload, () => h('button', { class: 'btn sm', title: 'Neuen Unterordner anlegen', onclick: () => newSubfolder(v.id) }, '+ Unterordner')),
       h('button', { class: 'btn sm', title: 'Diesen Ordner samt Unterordnern per Link freigeben', onclick: () => shareDialog(null, null, v.id) }, '🔗 Freigabe'),
-      S.info.owner && !sub ? h('button', { class: 'btn sm', title: 'Dem Hauptordner ein anderes Symbol geben', onclick: () => folderIconDialog(v.id) }, keyIcon(v.id) + ' Symbol ändern') : null,
-      S.info.owner && sub ? h('button', { class: 'btn sm', title: 'Diesem Ordner einen anderen Namen geben', onclick: () => renameFolder(v.id) }, '✎ Umbenennen') : null,
-      S.info.owner && sub ? h('button', { class: 'btn sm', title: 'Diesen Ordner samt Inhalt in einen anderen Ordner legen', onclick: () => moveFolder(v.id) }, '→ Verschieben') : null,
-      S.info.can_upload && sub && empty ? h('button', { class: 'btn sm danger', title: 'Diesen leeren Ordner löschen', onclick: () => deleteFolder(v.id) }, '🗑 Ordner löschen') : null,
+      (!sub) ? may(S.info.owner, () => h('button', { class: 'btn sm', title: 'Dem Hauptordner ein anderes Symbol geben', onclick: () => folderIconDialog(v.id) }, keyIcon(v.id) + ' Symbol ändern')) : null,
+      (sub) ? may(S.info.owner, () => h('button', { class: 'btn sm', title: 'Diesem Ordner einen anderen Namen geben', onclick: () => renameFolder(v.id) }, '✎ Umbenennen')) : null,
+      (sub) ? may(S.info.owner, () => h('button', { class: 'btn sm', title: 'Diesen Ordner samt Inhalt in einen anderen Ordner legen', onclick: () => moveFolder(v.id) }, '→ Verschieben')) : null,
+      (sub && empty) ? may(S.info.can_upload, () => h('button', { class: 'btn sm danger', title: 'Diesen leeren Ordner löschen', onclick: () => deleteFolder(v.id) }, '🗑 Ordner löschen')) : null,
       folderPrivateBtn(v.id),
       pend ? h('span', { class: 'hint', title: 'In der App gilt alles schon. Die Dateien in deiner Sammlung am PC werden beim nächsten „Alles aktualisieren“ genauso verschoben, umbenannt bzw. in den Ordner „_Papierkorb“ gelegt.' },
         `⏳ ${pend === 1 ? '1 Änderung wartet' : pend + ' Änderungen warten'} auf „Alles aktualisieren“ am PC`) : null),
@@ -1443,6 +1461,23 @@ const ORIGIN_URL = 'https://github.com/Seitzruh/Notenmappe';
 const SOURCE_URL = ORIGIN_URL;   // veränderte Fassung: hier den eigenen Quellcode eintragen
 // Ideen und Fehler an das Ursprungsprojekt (Google-Formular, ohne Konto) – veränderte Fassung: eigenes Formular eintragen
 const FEEDBACK_URL = 'https://docs.google.com/forms/d/e/1FAIpQLSdO3_UJC3hp2OEoyZqXlJ3u_i2mNfj5Z_JsMF9chBybWgAHaA/viewform';
+/** Demo-Betrieb: Begrüßung mit Vorschlägen zum Ausprobieren (eigene Vorschläge: 'tipps' unter 'demo' in config.php) */
+function demoHello() {
+  const tips = S.info.demo_tips?.length ? S.info.demo_tips : [
+    'Such nach einem Lied – oben im Suchfeld, „nur Titel“ oder „überall“.',
+    'Öffne ein Stück und blättere im Vollbild; mit ♡ kommt es zu den Favoriten.',
+    'Lege links unter „Meine Mappen“ mit + eine Mappe an und sammle Stücke darin.',
+    'Gib ein Stück oder eine Mappe mit 🔗 frei und öffne den Link.',
+  ];
+  return dialog((done) => [
+    h('h3', {}, 'Willkommen in der Demo der Notenmappe'),
+    h('p', {}, 'Hier kannst du alles gefahrlos ausprobieren. Jede Nacht wird die Demo zurückgesetzt.'),
+    h('ul', { class: 'demo-tips' }, ...tips.map((t) => h('li', {}, t))),
+    h('p', { class: 'hint' }, 'Graue Knöpfe (Hochladen, Ändern, Löschen …) sind nur in der Demo abgeschaltet – in der eigenen Notenmappe geht das alles.'),
+    h('div', { class: 'btns' }, h('button', { class: 'btn primary', onclick: () => done(null) }, 'Los geht’s')),
+  ]);
+}
+
 function aboutDialog() {
   const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
   return dialog((done) => [
@@ -1661,7 +1696,7 @@ async function openDetail(it) {
         : h('button', { class: 'btn', title: 'Dieses Stück auf dem Gerät speichern – geht dann auch ohne Internet', onclick: async () => {
           if (await savePack({ key: 'file:' + f.uid, type: 'file', name: f.title, items: [{ ...it, ...f }] })) openDetail(it);
         } }, '📴 Offline speichern')) : null,
-      h('button', { class: 'btn', title: 'Angaben korrigieren', onclick: () => editDialog(f) }, '✎'),
+      (isDemo() ? demoOff : (x) => x)(h('button', { class: 'btn', title: 'Angaben korrigieren', onclick: () => editDialog(f) }, '✎')),
       // in einer Mappe geöffnet: Eintrag aus dieser Mappe nehmen (die Noten selbst bleiben)
       S.view.type === 'list' && it.item ? h('button', { class: 'btn danger', title: 'Aus dieser Mappe entfernen – die Noten bleiben erhalten', onclick: async () => {
         await api('list_remove', {}, { item: it.item });
@@ -1679,7 +1714,7 @@ async function openDetail(it) {
         } }, f.private ? '🔓 Für alle sichtbar machen' : '🔒 Privat') : null,
       canFs(f) ? h('button', { class: 'btn', title: 'In einen anderen Ordner legen', onclick: () => moveDialog([f.uid]) }, '→ Verschieben') : null,
       f.can_delete ? h('button', { class: 'btn danger', title: 'Hochgeladene Datei vom Server löschen', onclick: () => deleteUpload(f) }, '🗑 Datei löschen') : null,
-      S.info.owner && !f.upload && canFs(f) ? h('button', { class: 'btn danger', title: 'In der App sofort weg; am PC kommt die Datei in den Ordner „_Papierkorb“', onclick: () => deleteItems([f.uid]) }, '🗑 Löschen') : null),
+      (!f.upload && (isDemo() ? !String(f.uid).includes('#') : canFs(f))) ? may(S.info.owner, () => h('button', { class: 'btn danger', title: 'In der App sofort weg; am PC kommt die Datei in den Ordner „_Papierkorb“', onclick: () => deleteItems([f.uid]) }, '🗑 Löschen')) : null),
     // gleich unter den Knöpfen: in welchen eigenen Mappen das Stück schon liegt
     h('div', { class: 'card' }, h('h3', {}, 'In meinen Mappen'),
       f.lists?.length ? h('ul', { class: 'linklist' }, ...f.lists.map((l) => h('li', {},
@@ -1923,7 +1958,8 @@ async function shareDialog(file, list = null, folder = null, group = null) {
     h('datalist', { id: 'dl-holder' }, ...names.map((n) => h('option', { value: n }))),
     noteInp,
     voiceBox ? h('label', { class: 'up-opt', title: 'Alles, was in deiner Notenmappe zum selben Stück gehört – z. B. die Geigenstimme oder dasselbe Lied aus einem Heft' }, voiceBox, voiceTxt) : null,
-    S.info.demo != null ? null : h('label', { class: 'up-opt' }, persBox, ' Noten personalisieren (Name auf jeder Seite)'),
+    isDemo() ? demoOff(h('label', { class: 'up-opt' }, h('input', { type: 'checkbox', disabled: true }), ' Noten personalisieren (Name auf jeder Seite)'))
+      : h('label', { class: 'up-opt' }, persBox, ' Noten personalisieren (Name auf jeder Seite)'),
     orderInp,
     persHint,
     h('div', { class: 'pick' },

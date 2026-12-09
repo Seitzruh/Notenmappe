@@ -478,6 +478,7 @@ function stamp_file(array $sh, array $file)
 /** Kopien gelöschter Freigaben entfernen (nur unter uploads/stamped, nie Originale) */
 function stamp_gc(): void
 {
+    if (demo()) return;   // Demo: die Kopien der Beispiel-Freigaben bleiben (die Freigaben kommen beim täglichen Zurücksetzen wieder)
     $base = upload_dir() . '/stamped';
     if (!is_dir($base)) return;
     $live = array_flip(array_filter(udb()->query("select pid from shares where coalesce(pid, '') != ''")->fetchAll(PDO::FETCH_COLUMN)));
