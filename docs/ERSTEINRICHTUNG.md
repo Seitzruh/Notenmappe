@@ -63,7 +63,7 @@ sie hoch“. Deine Zugangsdaten bleiben dabei auf deinem PC, in denselben Dateie
 |---|---|
 | **PC mit Windows 10/11** | Zum Einlesen der Sammlung. Mac/Linux geht auch, siehe [unten](#ohne-windows) |
 | **Python 3.10 oder neuer** | Kostenlos von [python.org](https://www.python.org/downloads/). Beim Installieren **„Add python.exe to PATH“** anhaken. Oder in der Eingabeaufforderung: `winget install Python.Python.3.13` |
-| **Webspace mit PHP 8.1+, SQLite (FTS5), HTTPS** | Siehe [HOSTING.md](HOSTING.md). Ein günstiger Tarif für 1 bis 5 € im Monat reicht |
+| **Webspace mit PHP 8.1+, SQLite (FTS5), HTTPS** | Siehe [HOSTING.md](HOSTING.md). Ein günstiger Tarif für 1 bis 5 € im Monat reicht. Ebenso reicht ein eigener günstiger Homeserver oder ein NAS zu Hause ([Anleitung](HOSTING.md#optional-eigener-homeserver-linux-z-b-ubuntu)) |
 | **FTP-Zugang zum Webspace** | Findest du im Kundenbereich deines Anbieters. SSH geht auch und ist schneller |
 
 Deine Noten sollten in Ordnern liegen, zum Beispiel so:
