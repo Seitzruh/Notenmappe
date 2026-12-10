@@ -911,7 +911,10 @@ def main():
         text = c[4] or ""
         if heft:   # ganzes Heft durchsuchbar machen
             text = "\n".join(p[1] for p in heft[0])
-        add_row(f, title, text, c[5], meta, folder, rel_dir, c[0], c[1], c[2], c[6] or 0, f["sha1"])
+        thumb = c[6] or 0
+        if f["kind"] in ("video", "audio"):   # Vorschaubild für Videos macht der Index nicht; liegt eins bereit, nehmen
+            thumb = 1 if os.path.isfile(os.path.join(thumbs_root, f["sha1"][:2], f["sha1"] + ".jpg")) else 0
+        add_row(f, title, text, c[5], meta, folder, rel_dir, c[0], c[1], c[2], thumb, f["sha1"])
         if heft:
             pgs, toc = heft
             if f["sha1"] not in pagetext_done:

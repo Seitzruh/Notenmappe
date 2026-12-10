@@ -24,7 +24,7 @@ if ($share !== null) {
 // Vorschaubild
 if (isset($_GET['thumb'])) {
     $h = (string)$_GET['thumb'];
-    if (!preg_match('/^[0-9a-f]{40}(_p\d{1,4})?$/', $h)) {
+    if (!preg_match('/^(v[0-9a-f]{39}|[0-9a-f]{40})(_p\d{1,4})?$/', $h)) {   // v…: Video aus einem Ordner
         http_response_code(404);
         exit;
     }
