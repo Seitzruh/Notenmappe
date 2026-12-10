@@ -64,8 +64,9 @@ function create_empty_index(string $path): void
 
 /**
  * Demo-Betrieb (in config.php: 'demo' => ['text' => 'Hinweis im Band oben']):
- * Jeder Besucher ist ohne Anmeldung der Benutzer „gast“ – er darf ansehen, Mappen anlegen, bewerten und freigeben,
- * aber nichts hochladen, ändern oder löschen (siehe DEMO_ACTIONS in api.php). Einmal am Tag wird alles zurückgesetzt.
+ * Jeder Besucher ist ohne Anmeldung der Benutzer „gast“ – er darf ansehen, Mappen anlegen, bewerten, freigeben und
+ * hochladen, aber sonst nichts ändern oder löschen (siehe DEMO_ACTIONS in api.php). Hochgeladenes sieht nur der Besucher
+ * selbst (Cookie, siehe demo_visitor) und wer einen Freigabe-Link dazu hat. Einmal am Tag wird alles zurückgesetzt.
  */
 function demo(): bool
 {
@@ -74,6 +75,29 @@ function demo(): bool
 
 const DEMO_USER = 'gast';
 const DEMO_OWNER = 'besitzer';
+/** Demo: so viel darf ein Besucher hochladen, so viel alle zusammen (bis zum nächsten Zurücksetzen) */
+const DEMO_UP_VISITOR = 30 * 1048576;
+const DEMO_UP_TOTAL = 300 * 1048576;
+
+/** Demo: Kennung des Besuchers (Cookie), damit jeder nur seine eigenen Uploads sieht */
+function demo_visitor(): string
+{
+    static $id = null;
+    if ($id !== null) return $id;
+    $c = (string)($_COOKIE['nm_demo'] ?? '');
+    if (!preg_match('/^[0-9a-f]{32}$/', $c)) {
+        $c = bin2hex(random_bytes(16));
+        if (PHP_SAPI !== 'cli' && !headers_sent()) setcookie('nm_demo', $c, ['expires' => time() + 30 * 86400, 'path' => '/',
+            'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off', 'httponly' => true, 'samesite' => 'Lax']);
+    }
+    return $id = $c;
+}
+
+/** Wem eine hochgeladene Datei gehört (uploads.user): Benutzerschlüssel, in der Demo der einzelne Besucher */
+function upload_key(): string
+{
+    return demo() ? 'gast:' . demo_visitor() : ukey();
+}
 
 /**
  * Demo: einmal am Tag (beim ersten Aufruf) den Ausgangsstand user.demo.db über user.db legen –
@@ -94,10 +118,45 @@ function demo_reset(string $path): void
             foreach (['-wal', '-shm'] as $x) @unlink($path . $x);
             rename($path . '.neu', $path);
             file_put_contents($mark, $want);
+            demo_purge_uploads($path, $tpl);
         }
     }
     flock($lock, LOCK_UN);
     fclose($lock);
+}
+
+/** Demo, beim Zurücksetzen: alles Hochgeladene und alle gestempelten Kopien löschen – außer was der Ausgangsstand braucht */
+function demo_purge_uploads(string $path, string $tpl): void
+{
+    $base = (string)(cfg('upload_dir') ?? (dirname($path) . '/uploads'));
+    if (!is_dir($base)) return;
+    try {
+        $T = new PDO('sqlite:' . $tpl);
+        $pids = array_flip(array_filter($T->query("select pid from shares where coalesce(pid, '') != ''")->fetchAll(PDO::FETCH_COLUMN)));
+        $keep = [];
+        foreach ($T->query('select sha1, ext from uploads')->fetchAll() as $u) {
+            $keep[substr($u['sha1'], 0, 2) . '/' . $u['sha1'] . $u['ext']] = 1;
+            $keep['thumbs/' . $u['sha1'] . '.jpg'] = 1;
+        }
+        $T = null;
+    } catch (Throwable $e) {
+        error_log('demo_purge_uploads: ' . $e->getMessage());
+        return;   // im Zweifel nichts löschen
+    }
+    foreach (scandir($base) ?: [] as $d) {
+        if ($d === '.' || $d === '..' || !is_dir("$base/$d")) continue;
+        foreach (scandir("$base/$d") ?: [] as $n) {
+            if ($n === '.' || $n === '..') continue;
+            $p = "$base/$d/$n";
+            if ($d === 'stamped') {
+                if (isset($pids[$n]) || !is_dir($p)) continue;
+                foreach (glob("$p/*") ?: [] as $f) if (is_file($f)) @unlink($f);
+                @rmdir($p);
+            } elseif (is_file($p) && !isset($keep["$d/$n"])) {
+                @unlink($p);
+            }
+        }
+    }
 }
 
 function udb(): PDO
@@ -429,7 +488,7 @@ function all_users(): array
     if (demo()) {
         // Anmelden geht in der Demo nicht (kein Passwort hinterlegt); der Gast hat keine besonderen Rechte
         $none = ['hash' => '', 'admin' => false, 'see_all' => false, 'upload' => false, 'source' => 'config', 'owner' => false];
-        return $all = [DEMO_OWNER => ['owner' => true] + $none, DEMO_USER => $none];
+        return $all = [DEMO_OWNER => ['owner' => true] + $none, DEMO_USER => ['upload' => true] + $none];   // Hochladen: nur für sich
     }
     $owner = owner_user();
     foreach (cfg('auth')['users'] ?? [] as $n => $hash) {
@@ -538,7 +597,7 @@ function can_delete_upload(array $f): bool
 {
     if (($f['src'] ?? '') !== 'up') return false;
     if (is_owner()) return true;
-    return ukey() !== '' && ($f['upload_user'] ?? '') === ukey();
+    return upload_key() !== '' && ($f['upload_user'] ?? '') === upload_key();
 }
 
 /** Angaben zum Stück (Komponist, Quelle, Rechte): uid => Zeile */

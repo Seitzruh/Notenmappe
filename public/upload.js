@@ -698,6 +698,7 @@ export async function uploadDialog(files = [], opts = {}) {
     setTimeout(draw, 0);
     return [
       h('h3', {}, opts.heading || 'Noten hochladen'),
+      opts.note ? h('p', { class: 'hint' }, opts.note) : null,
       help,
       globalBox,
       drop,

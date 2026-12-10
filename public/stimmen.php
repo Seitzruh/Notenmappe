@@ -127,10 +127,14 @@ function upload_dir(): string
 function upload_rows(bool $reload = false): array
 {
     static $rows = null;
-    if ($rows !== null && !$reload) return $rows;
-    $rows = [];
-    foreach (udb()->query('select * from uploads where deleted is null order by id') as $u) $rows[(int)$u['id']] = upload_row($u);   // ohne Papierkorb
-    return $rows;
+    if ($rows === null || $reload) {
+        $rows = [];
+        foreach (udb()->query('select * from uploads where deleted is null order by id') as $u) $rows[(int)$u['id']] = upload_row($u);   // ohne Papierkorb
+    }
+    // Demo: jeder Besucher sieht nur, was er selbst hochgeladen hat (Freigabe-Links zeigen es trotzdem)
+    if (!demo() || !empty($GLOBALS['NM_SHARE'])) return $rows;
+    $me = upload_key();
+    return array_filter($rows, fn($r) => $r['upload_user'] === $me);
 }
 
 function upload_by_id(int $id): ?array

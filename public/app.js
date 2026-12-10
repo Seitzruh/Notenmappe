@@ -403,7 +403,7 @@ function renderNav() {
         : [h('div', { class: 'nav-i off' }, h('span', { class: 'ic' }), h('span', { class: 'lbl' }, 'noch keine – mit + anlegen'))]),
     ...(I.others_lists?.length ? navSection('others', 'Mappen der anderen', null,
       othersNavItems(I.others_lists, off)) : []),
-    ...navSection('folders', 'Ordner', may(I.can_upload, () => h('button', { title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: (e) => { e.stopPropagation(); newSubfolder(''); } }, '+')),
+    ...navSection('folders', 'Ordner', may(I.can_upload && !isDemo(), () => h('button', { title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: (e) => { e.stopPropagation(); newSubfolder(''); } }, '+')),
       [h('div', { class: 'tree', id: 'tree' })], { type: 'folders' }),
     ...navSection('more', 'Weiteres', null, [
       navItem('🔗', 'Freigaben', null, { type: 'shares' }),
@@ -795,7 +795,7 @@ function renderFolderBar() {
     bar.hidden = false;
     return bar.replaceChildren(...[
       h('div', { class: 'crumbs' }, h('button', { class: 'crumb on', disabled: true }, '🏠 Ordner')),
-      may(S.info.can_upload, () => h('div', { class: 'crumbs' }, h('button', { class: 'btn sm', title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: () => newSubfolder('') }, '+ Hauptordner'))),
+      may(S.info.can_upload && !isDemo(), () => h('div', { class: 'crumbs' }, h('button', { class: 'btn sm', title: 'Neuer Ordner in der obersten Ebene – wird zugleich ein neuer Filter', onclick: () => newSubfolder('') }, '+ Hauptordner'))),
     ].filter(Boolean));
   }
   if (v.type !== 'folder' || !v.id) { bar.hidden = true; return bar.replaceChildren(); }
@@ -819,12 +819,12 @@ function renderFolderBar() {
     h('div', { class: 'crumbs' }, h('button', { class: 'btn sm', title: 'Eine Ebene höher', onclick: () => setView(up) }, upIcon(), 'Ebene höher'), ...crumbs),
     h('div', { class: 'crumbs' },
       may(S.info.can_upload, () => h('button', { class: 'btn sm', title: 'Noten in diesen Ordner hochladen', onclick: () => startUpload([], { folder: v.id }) }, '⤒ Hier hochladen')),
-      may(S.info.can_upload, () => h('button', { class: 'btn sm', title: 'Neuen Unterordner anlegen', onclick: () => newSubfolder(v.id) }, '+ Unterordner')),
+      may(S.info.can_upload && !isDemo(), () => h('button', { class: 'btn sm', title: 'Neuen Unterordner anlegen', onclick: () => newSubfolder(v.id) }, '+ Unterordner')),
       h('button', { class: 'btn sm', title: 'Diesen Ordner samt Unterordnern per Link freigeben', onclick: () => shareDialog(null, null, v.id) }, '🔗 Freigabe'),
       (!sub) ? may(S.info.owner, () => h('button', { class: 'btn sm', title: 'Dem Hauptordner ein anderes Symbol geben', onclick: () => folderIconDialog(v.id) }, keyIcon(v.id) + ' Symbol ändern')) : null,
       (sub) ? may(S.info.owner, () => h('button', { class: 'btn sm', title: 'Diesem Ordner einen anderen Namen geben', onclick: () => renameFolder(v.id) }, '✎ Umbenennen')) : null,
       (sub) ? may(S.info.owner, () => h('button', { class: 'btn sm', title: 'Diesen Ordner samt Inhalt in einen anderen Ordner legen', onclick: () => moveFolder(v.id) }, '→ Verschieben')) : null,
-      (sub && empty) ? may(S.info.can_upload, () => h('button', { class: 'btn sm danger', title: 'Diesen leeren Ordner löschen', onclick: () => deleteFolder(v.id) }, '🗑 Ordner löschen')) : null,
+      (sub && empty) ? may(S.info.can_upload && !isDemo(), () => h('button', { class: 'btn sm danger', title: 'Diesen leeren Ordner löschen', onclick: () => deleteFolder(v.id) }, '🗑 Ordner löschen')) : null,
       folderPrivateBtn(v.id),
       pend ? h('span', { class: 'hint', title: 'In der App gilt alles schon. Die Dateien in deiner Sammlung am PC werden beim nächsten „Alles aktualisieren“ genauso verschoben, umbenannt bzw. in den Ordner „_Papierkorb“ gelegt.' },
         `⏳ ${pend === 1 ? '1 Änderung wartet' : pend + ' Änderungen warten'} auf „Alles aktualisieren“ am PC`) : null),
@@ -1958,8 +1958,7 @@ async function shareDialog(file, list = null, folder = null, group = null) {
     h('datalist', { id: 'dl-holder' }, ...names.map((n) => h('option', { value: n }))),
     noteInp,
     voiceBox ? h('label', { class: 'up-opt', title: 'Alles, was in deiner Notenmappe zum selben Stück gehört – z. B. die Geigenstimme oder dasselbe Lied aus einem Heft' }, voiceBox, voiceTxt) : null,
-    isDemo() ? demoOff(h('label', { class: 'up-opt' }, h('input', { type: 'checkbox', disabled: true }), ' Noten personalisieren (Name auf jeder Seite)'))
-      : h('label', { class: 'up-opt' }, persBox, ' Noten personalisieren (Name auf jeder Seite)'),
+    h('label', { class: 'up-opt' }, persBox, ' Noten personalisieren (Name auf jeder Seite)'),
     orderInp,
     persHint,
     h('div', { class: 'pick' },
@@ -2465,6 +2464,7 @@ async function startUpload(files = [], opts = {}) {
   if (!S.info?.can_upload) return toast('Du hast keine Berechtigung zum Hochladen – bitte den Verwalter fragen.');
   // in einer eigenen Mappe: dorthin vorbelegen
   if (opts.listId === undefined && S.view.type === 'list' && S.info.lists.some((l) => String(l.id) === String(S.view.id))) opts = { ...opts, listId: S.view.id };
+  if (isDemo()) opts = { ...opts, note: 'Demo: Was du hochlädst, siehst nur du (und wem du es freigibst). Bis zu 30 MB, jede Nacht wird alles gelöscht. Bitte nur eigene oder freie Noten.' };
   const r = await uploadDialog(files, opts);
   if (!r) return;
   S.folders = null;

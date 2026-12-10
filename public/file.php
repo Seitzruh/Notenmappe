@@ -113,6 +113,7 @@ if ($share !== null && !empty($sh['pers'])) {
 }
 $size = filesize($path);
 header('Content-Type: ' . $ctype);
+header('X-Content-Type-Options: nosniff');
 header('Accept-Ranges: bytes');
 header('Cache-Control: private, max-age=86400');
 $etag = '"' . $file['sha1'] . ($stamped ? '-p' . $sh['pid'] . '-' . filemtime($path)

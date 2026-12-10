@@ -31,9 +31,10 @@ const DEMO_ACTIONS = ['info', 'folder_files', 'parts', 'folders', 'search', 'fil
     'star', 'toc_get', 'lists', 'list_create', 'list_rename', 'list_delete', 'list_group', 'group_rename', 'list_has',
     'lists_reorder', 'list_items', 'list_add', 'list_text_add', 'list_remove', 'list_reorder', 'item_update',
     'share_create', 'share_extra', 'share_recipients', 'share_renew', 'share_extend', 'share_groups', 'share_note',
-    'shares', 'share_delete', 'trash'];
+    'shares', 'share_delete', 'trash', 'upload', 'upload_chunk', 'upload_delete', 'share_stamp_list', 'share_stamp'];
 if (demo()) {
-    if (!in_array($a, DEMO_ACTIONS, true)) json_out(['error' => 'Das geht in der Demo nicht – hier kann man nur ansehen, Mappen anlegen, bewerten und freigeben.'], 403);
+    if (!in_array($a, DEMO_ACTIONS, true)) json_out(['error' => 'Das geht in der Demo nicht – hier kann man nur ansehen, hochladen, Mappen anlegen, bewerten und freigeben.'], 403);
+    demo_visitor();   // Cookie gleich am Anfang setzen (vor jeder Ausgabe)
 }
 $U = udb();
 $I = idx();
@@ -455,7 +456,7 @@ switch ($a) {
             $f = get_file_by($p('uid'), $p('h'));
             if (!$f || private_for_me($f)) json_out(['error' => 'nicht gefunden'], 404);
             // Besitzer: alles; andere: nur, was sie selbst hochgeladen haben
-            if (!is_owner() && !(($f['src'] ?? '') === 'up' && ($f['upload_user'] ?? '') === ukey()))
+            if (!is_owner() && !(($f['src'] ?? '') === 'up' && ($f['upload_user'] ?? '') === upload_key()))
                 json_out(['error' => 'Privat stellen darf nur der Besitzer oder wer die Datei hochgeladen hat'], 403);
             $key = 'f:' . $f['sha1'];
         }
@@ -472,7 +473,8 @@ switch ($a) {
         $f = get_file_by($p('uid'), null);
         if (!$f || $f['src'] !== 'up') json_out(['error' => 'Nur hochgeladene Dateien können gelöscht werden'], 400);
         if (!can_delete_upload($f)) json_out(['error' => 'Löschen darf nur, wer die Datei hochgeladen hat'], 403);
-        fs_trash_upload($f);   // in den Papierkorb, endgültig erst nach TRASH_DAYS Tagen
+        if (demo()) fs_delete_upload($f);   // Demo: gleich endgültig (kein gemeinsamer Papierkorb)
+        else fs_trash_upload($f);   // in den Papierkorb, endgültig erst nach TRASH_DAYS Tagen
         json_out(['ok' => true]);
 
     // ----------------------------------------------------------- Listen
@@ -660,7 +662,7 @@ switch ($a) {
         $holder = $rg ? '' : mb_substr(trim((string)$p('holder', '')), 0, 100);
         // gleiche Freigabe (gleiche Bemerkung, für denselben) gibt es schon und ist noch gültig? Dann denselben Link zeigen
         // personalisieren: Name bzw. Gruppe, Bestellnummer und Zeitpunkt kommen auf jede Seite (stempelt der Browser, siehe stempel.js)
-        $pers = $p('pers') && !demo() ? 1 : 0;   // Demo: nicht personalisieren (legt Dateien am Server ab)
+        $pers = $p('pers') ? 1 : 0;   // Demo: die gestempelten Kopien löscht das tägliche Zurücksetzen
         $orderno = $pers ? mb_substr(trim((string)$p('orderno', '')), 0, 60) : '';
         if ($pers && !$rg && $holder === '' && $orderno === '') json_out(['error' => 'Zum Personalisieren bitte einen Namen, eine Gruppe oder eine Bestellnummer angeben'], 400);
         // Mappe: auch die Stimmen für andere Instrumente mitgeben? (sonst nur, was in der Mappe liegt)
@@ -1681,6 +1683,7 @@ function handle_upload_chunk(): array
     if (!preg_match('/^[a-z0-9]{16,64}$/', $token) || $index < 0 || $total < 1 || $index >= $total || $size < 1)
         json_out(['error' => 'Ungültiges Stück'], 400);
     if ($size > upload_total_max()) json_out(['error' => 'Datei zu groß (höchstens ' . round(upload_total_max() / 1048576) . ' MB)'], 400);
+    if ($index === 0) demo_upload_check($size);
     $ch = $_FILES['chunk'] ?? null;
     if (!$ch || ($ch['error'] ?? 1) !== UPLOAD_ERR_OK) json_out(['error' => 'Stück nicht empfangen (Fehler ' . ($ch['error'] ?? -1) . ')'], 400);
     $dir = upload_dir() . '/tmp';
@@ -1704,6 +1707,18 @@ function handle_upload_chunk(): array
     } finally {
         @unlink($part);
     }
+}
+
+/** Demo: Grenzen fürs Hochladen (je Besucher und insgesamt, bis zum nächsten Zurücksetzen) */
+function demo_upload_check(int $size): void
+{
+    if (!demo()) return;
+    $q = udb()->prepare('select coalesce(sum(size), 0) from uploads where user=?');
+    $q->execute([upload_key()]);
+    if ((int)$q->fetchColumn() + $size > DEMO_UP_VISITOR)
+        json_out(['error' => 'In der Demo kann jeder bis zu ' . round(DEMO_UP_VISITOR / 1048576) . ' MB hochladen – mehr passt nicht. Lösch etwas oder versuch es morgen wieder.'], 413);
+    if ((int)udb()->query('select coalesce(sum(size), 0) from uploads')->fetchColumn() + $size > DEMO_UP_TOTAL)
+        json_out(['error' => 'Der Platz für Uploads in der Demo ist für heute voll. Morgen ist wieder Platz.'], 413);
 }
 
 function handle_upload(?string $assembled = null): array
@@ -1731,6 +1746,13 @@ function handle_upload(?string $assembled = null): array
     if ($kind === 'video' && !(in_array(substr($head, 4, 4), ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'], true)
             || str_starts_with($head, "\x1A\x45\xDF\xA3"))) json_out(['error' => 'Das ist keine lesbare Videodatei'], 400);
     $sha = sha1_file($fl['tmp_name']);
+    if (demo()) {
+        demo_upload_check((int)filesize($fl['tmp_name']));
+        $q = $U->prepare('select user from uploads where sha1=?');
+        $q->execute([$sha]);
+        $who = $q->fetchColumn();
+        if ($who !== false && $who !== upload_key()) json_out(['error' => 'Diese Datei hat heute schon jemand anderes in die Demo geladen – bitte nimm eine andere.'], 409);
+    }
 
     $title = trim((string)($meta['title'] ?? '')) ?: make_heft_title($name);
     $target = !empty($meta['piece_uid']) ? get_file_by((string)$meta['piece_uid'], null) : null;
@@ -1748,7 +1770,7 @@ function handle_upload(?string $assembled = null): array
         $uid = $exists['uid'];
         // schon vorhanden: zusätzlich im gewählten Ordner zeigen (Verknüpfung wie bei gelöschten Dubletten)
         $folder = clean_folder((string)($meta['folder'] ?? ''));
-        if ($folder !== '' && ($exists['folder'] ?? '') !== $folder) {
+        if ($folder !== '' && ($exists['folder'] ?? '') !== $folder && !demo()) {   // Demo: nichts für alle verknüpfen
             if (($exists['src'] ?? '') === 'up' && in_array($exists['folder'], ['', 'Hochgeladen', $exists['cat']], true)) {
                 $U->prepare('update uploads set folder=? where id=?')->execute([$folder, $exists['upload_id']]);
             } elseif (empty($exists['parent'])) {
@@ -1778,7 +1800,7 @@ function handle_upload(?string $assembled = null): array
             values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([
             $sha, $name, $ext, $kind, filesize("$dir/$sha$ext"), max(1, (int)($meta['pages'] ?? 1)), $title, $dance, $tags,
             trim((string)($meta['instrument'] ?? '')), $cat !== '' ? $cat : 'noten', $piece,
-            mb_substr((string)($meta['text'] ?? ''), 0, 20000), $folder, ukey(),
+            mb_substr((string)($meta['text'] ?? ''), 0, 20000), $folder, upload_key(),
         ]);
         $uid = 'up/' . $U->lastInsertId();
         upload_rows(true);
@@ -1786,7 +1808,7 @@ function handle_upload(?string $assembled = null): array
     $pv = array_intersect_key($meta, ['author' => 1, 'source' => 1, 'rights' => 1]);
     if ($pv && ($uf = get_file_by($uid, null))) pinfo_save($uf, $pv);
     // gleich beim Hochladen privat (nicht für schon vorhandene Dateien anderer)
-    if (!empty($meta['private']) && (!$exists || is_owner() || (($exists['upload_user'] ?? null) === ukey()))) {
+    if (!empty($meta['private']) && !demo() && (!$exists || is_owner() || (($exists['upload_user'] ?? null) === upload_key()))) {
         $U->prepare('insert or replace into private(key, user) values(?, ?)')->execute(['f:' . $sha, ukey()]);
         private_rules(true);
     }
