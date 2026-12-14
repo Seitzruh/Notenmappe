@@ -25,7 +25,7 @@ const pref = {
 
 const S = { lo: 1, hi: 1, docUrl: null, rseq: 0, queue: [], idx: 0, doc: null, page: 1, pages: 0, kind: null, token: 0, onOpen: null, onShare: null };
 
-export function initViewer({ onOpen, onShare, onStar, onAddToList, onEdit, onRate, onPage, onNote, onNoteEdit }) {
+export function initViewer({ onOpen, onSeen, onShare, onStar, onAddToList, onEdit, onRate, onPage, onNote, onNoteEdit }) {
   S.onPage = onPage;
   S.onNote = onNote;
   S.onNoteEdit = onNoteEdit;
@@ -37,6 +37,7 @@ export function initViewer({ onOpen, onShare, onStar, onAddToList, onEdit, onRat
     noteDrag();
   } else S.onNote = S.onNoteEdit = null;
   S.onOpen = onOpen;
+  S.onSeen = onSeen;
   S.onShare = onShare;
   // Favorit / Liste direkt aus der Anzeige
   $('vwStar').onclick = async () => {
@@ -197,6 +198,7 @@ export function openViewer(queue, idx = 0) {
   S.queue = queue.filter((x) => x && (x.url || x.kind === 'text'));
   if (!S.queue.length) return;
   S.idx = Math.max(0, Math.min(idx, S.queue.length - 1));
+  S.clicked = true;
   if (el.hidden) history.pushState({ ...(history.state || {}), nmViewer: 1 }, '');
   el.hidden = false;
   stayAwake();
@@ -218,6 +220,7 @@ export function close() {
 }
 
 function hide() {
+  S.clicked = false;
   el.hidden = true;
   maySleep();
   stage.replaceChildren();
@@ -333,6 +336,8 @@ async function load(atEnd) {
   starState();
   rateState();
   stage.replaceChildren(msg('Lädt …'));
+  const clicked = S.clicked;   // nur beim ersten Laden nach dem Anklicken
+  S.clicked = false;
   if (item.kind !== 'text') S.onOpen && S.onOpen(item);
   showNote(item, token);
   try {
@@ -358,6 +363,8 @@ async function load(atEnd) {
       if (!atEnd && !item.from && item.hitpage && item.hitpage <= S.hi) { S.page = item.hitpage; S.anchor = item.hitpage; }
     }
     render();
+    // „Zuletzt geöffnet“: nur das angeklickte Stück, sobald es angezeigt wird – nicht, was man im Viewer weiterblättert
+    if (clicked && token === S.token && item.kind !== 'text' && S.onSeen) S.onSeen(item);
   } catch (e) {
     if (token === S.token) stage.replaceChildren(msg('Konnte nicht geladen werden (' + e.message + '). Offline? Dann diese Mappe vorher „offline speichern“.'));
   }

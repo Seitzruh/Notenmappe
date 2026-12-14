@@ -92,7 +92,8 @@ async function boot() {
     history.pushState({ nmTop: 1 }, '', location.href);
   }, true);
   initViewer({
-    onOpen: (it) => { rememberSearch(); api('opened', {}, { uid: it.uid, h: it.key || it.sha1 }).catch(() => {}); },
+    onOpen: () => rememberSearch(),
+    onSeen: (it) => api('opened', {}, { uid: it.uid, h: it.key || it.sha1 }).catch(() => {}),
     onShare: (it) => shareDialog(it),
     onEdit: (it, pages) => it.textonly ? textItemDialog(it) : editInViewer(it, pages),
     onRate: (bar, it, pages) => fillRateBar(bar, it, pages),
