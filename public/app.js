@@ -398,6 +398,7 @@ function renderNav() {
     may(I.can_upload, () => h('button', { class: 'btn primary upload-btn', onclick: () => startUpload() }, '⬆ Noten hochladen')),
     navItem('🔍', 'Suche', null, { type: 'all' }),
     navItem('♥', 'Favoriten', I.stars || null, { type: 'stars' }),
+    navItem('🕘', 'Zuletzt geöffnet', null, { type: 'recent' }),
     ...navSection('lists', 'Meine Mappen', h('button', { title: 'Neue Mappe', onclick: (e) => { e.stopPropagation(); newListDialog(); } }, '+'),
       I.lists.length ? listNavItems(I.lists, off)
         : [h('div', { class: 'nav-i off' }, h('span', { class: 'ic' }), h('span', { class: 'lbl' }, 'noch keine – mit + anlegen'))]),
@@ -409,10 +410,11 @@ function renderNav() {
       navItem('🔗', 'Freigaben', null, { type: 'shares' }),
       may(I.admin && I.auth, () => h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); usersDialog(); } },
         h('span', { class: 'ic' }, '👥'), h('span', { class: 'lbl' }, 'Benutzer'))),
-      navItem('🕘', 'Zuletzt geöffnet', null, { type: 'recent' }),
       I.uploads ? navItem('⬆', 'Neu hochgeladen', I.uploads, { type: 'uploads' }) : null,
       canOffline() ? navItem('📴', 'Offline gespeichert', packs().length || null, { type: 'offline' }) : null,
       I.trash ? navItem('🗑', 'Papierkorb', I.trash, { type: 'trash' }) : null,   // nur wenn etwas darin liegt
+      h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); helpDialog(); } },
+        h('span', { class: 'ic' }, '❓'), h('span', { class: 'lbl' }, 'Hilfe')),
       // Urheberangabe + Quellcode (AGPL-3.0, Zusatzbedingung 7(b) in NOTICE.md) – bei Weiterentwicklung erhalten
       h('button', { class: 'nav-i', onclick: () => { document.body.classList.remove('menu'); aboutDialog(); } },
         h('span', { class: 'ic' }, 'ⓘ'), h('span', { class: 'lbl' }, 'Über die Notenmappe')),
@@ -1458,6 +1460,7 @@ const addFromDetail = async (uids) => { if (await addToListDialog(uids)) closeDe
  * Wer eine veränderte Fassung betreibt, ergänzt unten den Link zum eigenen Quellcode.
  */
 const ORIGIN_URL = 'https://github.com/Seitzruh/Notenmappe';
+const KISIMPEL_URL = 'https://kisimpel.de/';   // Urheberangabe nach NOTICE.md (AGPL 7(b)) – erhalten
 const SOURCE_URL = ORIGIN_URL;   // veränderte Fassung: hier den eigenen Quellcode eintragen
 // Ideen und Fehler an das Ursprungsprojekt (Google-Formular, ohne Konto) – veränderte Fassung: eigenes Formular eintragen
 const FEEDBACK_URL = 'https://docs.google.com/forms/d/e/1FAIpQLSdO3_UJC3hp2OEoyZqXlJ3u_i2mNfj5Z_JsMF9chBybWgAHaA/viewform';
@@ -1473,8 +1476,50 @@ function demoHello() {
     h('h3', {}, 'Willkommen in der Demo der Notenmappe'),
     h('p', {}, 'Hier kannst du alles gefahrlos ausprobieren. Jede Nacht wird die Demo zurückgesetzt.'),
     h('ul', { class: 'demo-tips' }, ...tips.map((t) => h('li', {}, t))),
-    h('p', { class: 'hint' }, 'Graue Knöpfe (Hochladen, Ändern, Löschen …) sind nur in der Demo abgeschaltet – in der eigenen Notenmappe geht das alles.'),
-    h('div', { class: 'btns' }, h('button', { class: 'btn primary', onclick: () => done(null) }, 'Los geht’s')),
+    h('h4', {}, 'Was in der Demo nicht geht – in der eigenen Notenmappe aber schon'),
+    h('ul', { class: 'demo-tips' }, ...DEMO_OFF.map((t) => h('li', {}, t))),
+    h('p', { class: 'hint' }, 'Solche Knöpfe sind in der Demo grau.'),
+    h('div', { class: 'btns' },
+      h('button', { class: 'btn', onclick: () => { done(null); helpDialog(); } }, '❓ Wie ist die Notenmappe aufgebaut?'),
+      h('button', { class: 'btn primary', onclick: () => done(null) }, 'Los geht’s')),
+  ]);
+}
+
+/** Was nur in der Demo abgeschaltet ist (siehe DEMO_ACTIONS in api.php) */
+const DEMO_OFF = [
+  'Ordner anlegen und umbenennen, Stücke verschieben, umbenennen und löschen',
+  'Angaben zu einem Stück korrigieren: Titel, Komponist, Quelle, Rechte',
+  'Inhaltsverzeichnis eines Hefts bearbeiten und Stimmen für verschiedene Instrumente zusammenfassen',
+  'Stücke oder ganze Ordner „privat“ stellen, sodass nur du sie siehst',
+  'Weitere Benutzer mit eigenem Passwort anlegen und ihnen Rechte geben',
+  'Feste Empfänger-Gruppen für Freigaben anlegen (z. B. „Musikkapelle“ mit allen Namen)',
+  'Gelöschtes aus dem Papierkorb zurückholen',
+  'Am PC die ganze eigene Sammlung einlesen lassen – auch eingescannte Noten werden dabei durchsuchbar',
+];
+
+/** Hilfe: wie die Notenmappe aufgebaut ist (Ordner, Mappen, Hefte …) */
+function helpDialog() {
+  const item = (t, txt) => h('li', {}, h('b', {}, t), ' – ', txt);
+  return dialog((done) => [
+    h('h3', {}, 'So ist die Notenmappe aufgebaut'),
+    h('ul', { class: 'demo-tips' },
+      item('📁 Ordner', 'Hier liegen die Stücke wirklich, wie in Ordnern am PC. Jedes Stück liegt in genau einem Ordner. '
+        + 'Die oberste Ebene (z. B. Noten, Griffschrift, Liedtext) dient zugleich als Filter bei der Suche.'),
+      item('📚 Mappen', 'Nur eine Zusammenstellung, wie eine Spielliste für die Probe oder einen Auftritt. Ein Stück kann in beliebig '
+        + 'vielen Mappen sein, ohne dass es kopiert wird. Nimmst du es aus einer Mappe heraus, bleibt es in seinem Ordner.'),
+      item('📖 Hefte', 'Ein Heft oder Liederbuch mit vielen Stücken. Über das Inhaltsverzeichnis ist jedes Stück einzeln zu finden '
+        + 'und lässt sich auch einzeln in eine Mappe legen.'),
+      item('🎻 Stimmen', 'Dasselbe Stück für verschiedene Instrumente gehört zusammen. Beim Stück siehst du, welche Stimmen es noch gibt.'),
+      item('🔍 Suche', 'Sucht im Titel oder überall, auch im Text der Noten.'),
+      item('♥ Favoriten und 🕘 Zuletzt geöffnet', 'Damit findest du schnell wieder, was du oft brauchst.'),
+      item('🔗 Freigaben', 'Ein Link für Mitspieler: Sie sehen ein Stück, eine Mappe oder einen Ordner, ohne sich anzumelden. '
+        + 'Der Link läuft nach der eingestellten Zeit ab.'),
+      item('📴 Offline', 'Mappen, einzelne Stücke oder alles lassen sich aufs Gerät laden und sind dann auch ohne Internet da, z. B. auf der Bühne.')),
+    h('p', { class: 'hint' }, 'Die Notenmappe ist ein Projekt von ',
+      h('a', { href: KISIMPEL_URL, target: '_blank', rel: 'noopener' }, 'KI simpel'),
+      ' und komplett mit KI gebaut. Wie das ging, mit allen Eingaben zum Nachmachen: ',
+      h('a', { href: KISIMPEL_URL + 'projekt.html', target: '_blank', rel: 'noopener' }, 'kisimpel.de/projekt.html'), '.'),
+    h('div', { class: 'btns' }, h('button', { class: 'btn primary', onclick: () => done(null) }, 'Schließen')),
   ]);
 }
 
@@ -1485,6 +1530,8 @@ function aboutDialog() {
     h('p', {}, 'Notenmappe – © Helmut Seitz und Mitwirkende'),
     h('p', {}, 'Freie Software unter der ', link('https://www.gnu.org/licenses/agpl-3.0.html', 'GNU AGPL 3.0'),
       '. Jeder darf sie verwenden, weitergeben und verändern. Veränderte Fassungen müssen frei bleiben und auf das Ursprungsprojekt verweisen.'),
+    h('p', {}, 'Ein Projekt von ', link(KISIMPEL_URL, 'KI simpel'), ' – komplett mit KI gebaut. Wie das ging: ',
+      link(KISIMPEL_URL + 'projekt.html', 'kisimpel.de/projekt.html')),
     h('p', {}, 'Ursprungsprojekt, Anleitung und Quellcode: ', link(ORIGIN_URL, ORIGIN_URL.replace('https://', ''))),
     SOURCE_URL !== ORIGIN_URL ? h('p', {}, 'Quellcode dieser Fassung: ', link(SOURCE_URL, SOURCE_URL.replace('https://', ''))) : null,
     h('p', {}, h('a', { class: 'btn', href: FEEDBACK_URL, target: '_blank', rel: 'noopener' }, '💡 Idee oder Fehler melden'),

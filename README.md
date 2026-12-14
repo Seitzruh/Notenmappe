@@ -1,5 +1,9 @@
 # Notenmappe
 
+> **Ein Projekt von [KI simpel](https://kisimpel.de) – KI für normale Leut’.**
+> Die Notenmappe ist komplett mit KI entstanden, ohne eine Zeile selbst zu programmieren.
+> Wie das ging, mit allen Eingaben zum Nachmachen: **[kisimpel.de/projekt.html](https://kisimpel.de/projekt.html)**
+
 Deine Notensammlung im Browser: Griffschrift, Noten, Liedtexte, Gitarrengriffe und Lernvideos. Du
 kannst sie durchsuchen, in Mappen zusammenstellen, im Vollbild spielen und mit Mitspielern teilen.
 Die Notenmappe läuft auf jedem Gerät (iPhone, iPad, Android, Laptop) und lässt sich wie eine App auf
@@ -10,8 +14,8 @@ Kostenlos. Sie läuft auf deinem eigenen, günstigen PHP-Webspace, deshalb bleib
 ### Ausprobieren
 
 Eine Demo zum Anschauen gibt es unter **[notenmappe.kisimpel.de](https://notenmappe.kisimpel.de)**, ohne
-Anmeldung. Du kannst suchen, blättern, Mappen anlegen, bewerten und freigeben; Hochladen und Ändern sind
-dort abgeschaltet, und jede Nacht wird alles zurückgesetzt.
+Anmeldung. Du kannst suchen, blättern, Mappen anlegen, bewerten, freigeben und eigene Noten hochladen, die nur
+du siehst. Jede Nacht wird alles zurückgesetzt.
 
 Die Liedtexte in der Demo stammen aus der Sammlung *„Lieder für den Alltag – Sammlung der 1000
 meistgesungenen Lieder im deutschsprachigen Raum“*, bearbeitet von Dr. Josef Siegele, Ried im Oberinntal.
@@ -21,6 +25,11 @@ Die Noten, die Griffschrift und die Liedblätter mit Gitarrengriffen in der Demo
 [Ebersberger Liedersammlung](https://ebersberger-liedersammlung.de/doku.php/start). Die Griffschrift für die Steirische
 Harmonika wurde daraus mit dem freien [Griffschrift-Wandler](https://jpascher.github.io/Harmonikabau/griffschrift-wandler/)
 von Johann Pascher erzeugt.
+
+Zwanzig Lieder in Noten und in Griffschrift für die Steirische Harmonika stammen von **Franz Fuchs**,
+Klosterneuburg ([stammtischmusik.at](https://www.stammtischmusik.at/), [volksmusik.cc](https://www.volksmusik.cc/)).
+Auswahl der Version und zweistimmiger Satz: Franz Fuchs. Herzlichen Dank für die freundliche Genehmigung;
+alle Rechte an diesen Blättern bleiben bei ihm.
 
 ### Wofür?
 
