@@ -1520,6 +1520,8 @@ function helpDialog() {
       h('a', { href: KISIMPEL_URL, target: '_blank', rel: 'noopener' }, 'KI simpel'),
       ' und komplett mit KI gebaut. Wie das ging, mit allen Eingaben zum Nachmachen: ',
       h('a', { href: KISIMPEL_URL + 'projekt.html', target: '_blank', rel: 'noopener' }, 'kisimpel.de/projekt.html'), '.'),
+    h('p', { class: 'hint' }, 'Kostenlos für die eigene Sammlung – Programm, Anleitung und Quellcode auf GitHub: ',
+      h('a', { href: ORIGIN_URL, target: '_blank', rel: 'noopener' }, ORIGIN_URL.replace('https://', '')), '.'),
     h('div', { class: 'btns' }, h('button', { class: 'btn primary', onclick: () => done(null) }, 'Schließen')),
   ]);
 }
