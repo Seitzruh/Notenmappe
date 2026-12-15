@@ -23,6 +23,7 @@ Aufruf:  python deploy/hochladen.py [--probe] [--userdb] [--ohne-loeschen]
 import argparse
 import ftplib
 import getpass
+import html
 import json
 import os
 import posixpath
@@ -114,6 +115,27 @@ def server_config(ziel, sources, probe=False) -> Path:
     return tmp
 
 
+def link_preview(ziel, bild: Path) -> Path:
+    """Demo: index.html mit Bild und Text für die Link-Vorschau (Facebook, WhatsApp …).
+
+    'vorschau' unter 'demo' in der Zieldatei: {"titel": …, "text": …, "bild": Pfad im Datenordner}"""
+    v, url = ziel['demo']['vorschau'], ziel['url'].rstrip('/')
+    tags = [f'<meta name="description" content="{html.escape(v["text"])}">']
+    tags += [f'<meta property="og:{k}" content="{html.escape(str(w))}">' for k, w in (
+        ('type', 'website'), ('locale', 'de_DE'), ('title', v['titel']), ('description', v['text']),
+        ('url', url + '/'), ('image', url + '/vorschau.png'), ('image:width', 1200), ('image:height', 630),
+        ('image:alt', v['titel']))]
+    tags.append('<meta name="twitter:card" content="summary_large_image">')
+    src = PUBLIC / 'index.html'
+    txt = src.read_text(encoding='utf-8').replace('</title>', '</title>\n' + '\n'.join(tags), 1)
+    tmp = Path(tempfile.gettempdir()) / 'notenmappe_index_demo.html'
+    tmp.write_text(txt, encoding='utf-8', newline='\n')
+    # feste Änderungszeit, damit nur bei echten Änderungen neu übertragen wird
+    t = max(f.stat().st_mtime for f in (src, ZIEL_FILE, bild))
+    os.utime(tmp, (t, t))
+    return tmp
+
+
 def checkpoint(db: Path):
     if db.exists():
         c = sqlite3.connect(db)
@@ -155,6 +177,10 @@ def local_listing(ziel, with_userdb: bool, probe=False):
         m['_data/umwandlung.json'] = DATA / 'png_umwandlung.json'
     # Demo: Ausgangsstand, auf den der Server jeden Tag zurücksetzt (user.db legt er daraus selbst an)
     if ziel.get('demo'):
+        if isinstance(ziel['demo'], dict) and ziel['demo'].get('vorschau'):
+            bild = DATA / ziel['demo']['vorschau']['bild']
+            m['vorschau.png'] = bild
+            m['index.html'] = link_preview(ziel, bild)
         if (DATA / 'user.demo.db').exists():
             checkpoint(DATA / 'user.demo.db')
             m['_data/user.demo.db'] = DATA / 'user.demo.db'
