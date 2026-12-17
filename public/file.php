@@ -163,23 +163,24 @@ function share_allows(array $sh, array $file): bool
 {
     // Freigaben beziehen sich auf den Inhalt (sha1) bzw. ein Stück in einem Heft (sha1#seite)
     if ($sh['kind'] === 'file') {
-        return $sh['ref'] === $file['sha1'] || str_starts_with($sh['ref'], $file['sha1'] . '#');
+        if ($sh['ref'] === $file['sha1'] || str_starts_with($sh['ref'], $file['sha1'] . '#')) return true;
+        return !empty($sh['voices']) && isset(share_files($sh)[$file['sha1']]);   // auf Wunsch: alle Stimmen des Stücks
     }
     if ($sh['kind'] === 'list') {
         // die Stücke der Mappe; auf Wunsch auch alle Stimmen dazu (jeder Mitspieler sieht sein Instrument)
-        return isset(list_share_shas((int)$sh['ref'], !empty($sh['voices']))[$file['sha1']]);
+        return isset(list_share_shas((int)$sh['ref'], !empty($sh['voices']), (string)($sh['user'] ?? ''))[$file['sha1']]);
     }
     if ($sh['kind'] === 'group') {
         // Sammelmappe: alle Mappen darin
         foreach (group_lists((string)$sh['ref'], (string)($sh['user'] ?? '')) as $l) {
-            if (isset(list_share_shas((int)$l['id'], !empty($sh['voices']))[$file['sha1']])) return true;
+            if (isset(list_share_shas((int)$l['id'], !empty($sh['voices']), (string)($sh['user'] ?? ''))[$file['sha1']])) return true;
         }
         return false;
     }
     if ($sh['kind'] === 'folder') {
         // ganzer Ordner samt Unterordnern
         foreach (folder_tree_files((string)$sh['ref'], (string)($sh['user'] ?? '')) as [$r]) if ($r['sha1'] === $file['sha1']) return true;
-        return false;
+        return !empty($sh['voices']) && isset(share_files($sh)[$file['sha1']]);
     }
     return false;
 }

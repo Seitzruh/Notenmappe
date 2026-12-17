@@ -173,12 +173,14 @@ Menü aus, sobald die Eigenschaften eines Stücks aufgehen; mit ☰ holst du es 
   Jedes Stück lässt sich einzeln suchen, bewerten, in Mappen legen und öffnet direkt auf seiner Seite.
   Fehlt ein Stück, trägt man es in der Notenansicht ein („ab Seite … beginnt ein anderes Stück“).
 - **Stimmen & Fassungen**: Ein Stück kann mehrere Dateien haben (Griffschrift, Noten, Gitarre, Text, Video).
+  Beim Stück siehst du immer alle und blätterst sie mit „Fassungen vergleichen“ durch.
 - **🔗 Freigabe**: Ein Link zu einem Stück, einem Ordner oder einer Mappe, gültig 1 Tag, 2/7/30 Tage oder unbegrenzt.
   Ein einzelnes Stück lässt sich dort auch direkt als Datei senden (WhatsApp, Mail …).
   Mitspieler sehen die Mappe in deiner Reihenfolge und können darin suchen, ohne Konto.
   Bei einer Sammelmappe wählen sie die Mappe.
-  Eine Mappen-Freigabe enthält genau die Stücke, die in der Mappe liegen. Mit dem Haken „Auch die Stimmen für andere
-  Instrumente mitgeben“ findet jeder Mitspieler zu jedem Stück auch seine Stimme (Geige, Gitarre, Steirische …).
+  Beim Freigeben wählst du, was mitgeht: nur diese Fassung (bei Mappe oder Ordner: nur, was darin liegt) oder
+  alle Stimmen und Fassungen. Dann findet jeder Mitspieler zu jedem Stück auch seine Stimme (Geige, Gitarre,
+  Steirische …). Videos und Tonaufnahmen gehen dabei nicht automatisch mit.
 - **Für wen ist der Link?** Beim Freigeben trägst du auf Wunsch einen Namen ein („Für wen?“) oder wählst eine
   **Gruppe** (z. B. „Kirchenchor“, mit „+ Gruppe“ anlegen und die Mitglieder eintragen), dazu eine Bemerkung
   wie „für die Probe am Freitag“. Jede Person und jede Gruppe bekommt so ihren eigenen Link.

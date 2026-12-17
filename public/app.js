@@ -1988,17 +1988,25 @@ async function shareDialog(file, list = null, folder = null, group = null) {
   const persBox = h('input', { type: 'checkbox', onchange: () => { orderInp.hidden = persHint.hidden = !persBox.checked; } });
   const orderInp = h('input', { type: 'text', maxlength: 60, hidden: true, placeholder: 'Bestellnummer (freiwillig)' });
   const persHint = h('p', { class: 'hint', hidden: true }, 'Auf jeder Seite steht dann blass quer der Name (oder die Gruppe) und unten eine Zeile mit Name, Bestellnummer, Datum und Uhrzeit. Der Link liefert nur diese Fassung aus – dein Original bleibt, wie es ist. Videos und Tonaufnahmen bleiben unverändert.');
-  // Mappe: von Haus aus geht nur hinaus, was in der Mappe liegt – die Stimmen für andere Instrumente nur auf Wunsch
-  const voiceBox = list || group ? h('input', { type: 'checkbox' }) : null;
-  const voiceTxt = h('span', {}, ' Auch die Stimmen für andere Instrumente mitgeben');
-  if (voiceBox) api('share_extra', {}, group ? { kind: 'group', ref: group } : { kind: 'list', ref: String(list.id) }).then((x) => {
-    voiceTxt.textContent = x.extra > 0 ? ` Auch die Stimmen für andere Instrumente mitgeben (${x.extra === 1 ? '1 Datei' : x.extra + ' Dateien'} mehr)`
-      : ' Auch die Stimmen für andere Instrumente mitgeben (derzeit gibt es keine weiteren)';
+  // Was geht mit? Von Haus aus nur die gewählte Datei bzw. was in Mappe oder Ordner liegt – alle Stimmen und Fassungen nur auf Wunsch
+  const allBox = h('input', { type: 'radio', name: 'sh-what' });
+  const allTxt = h('span', {}, 'Alle Stimmen und Fassungen');
+  const myVoice = file ? file.instrument || file.label : '';
+  const whatBox = h('fieldset', { class: 'sh-what' },
+    h('legend', {}, 'Was möchtest du mitgeben?'),
+    h('label', {}, h('input', { type: 'radio', name: 'sh-what', checked: true }),
+      h('span', {}, file ? 'Nur diese Fassung' + (myVoice ? ` (${myVoice})` : '') : folder ? 'Nur die Dateien aus diesem Ordner' : 'Nur die Stücke, wie sie in der Mappe liegen')),
+    h('label', { title: 'Alles, was in deiner Notenmappe zum selben Stück gehört – z. B. die Geigenstimme, der Text oder dasselbe Lied aus einem Heft. Ohne Videos und Tonaufnahmen.' }, allBox, allTxt));
+  api('share_extra', {}, group ? { kind: 'group', ref: group } : folder ? { kind: 'folder', ref: folder }
+    : list ? { kind: 'list', ref: String(list.id) } : { kind: 'file', ref: file.key || file.sha1 }).then((x) => {
+    allTxt.textContent = (file ? 'Alle Stimmen und Fassungen dieses Stücks' : 'Zu jedem Stück alle Stimmen und Fassungen')
+      + (x.extra > 0 ? ` (${x.extra === 1 ? '1 Datei' : x.extra + ' Dateien'} mehr, ohne Videos)` : ' (derzeit gibt es keine weiteren)');
   }).catch(() => {});
   const act = await dialog((done0) => { const done = (v) => {
     if (typeof v === 'number' && persBox.checked && !(whoGrp && +whoGrp.value) && !whoInp.value.trim() && !orderInp.value.trim()) {
       return toast('Zum Personalisieren bitte einen Namen, eine Gruppe oder eine Bestellnummer angeben');
     }
+    if (v === 'file' && allBox.checked) return toast('Alle Fassungen gehen nur als Link – bitte unten einen Link erstellen');
     if (v === 'file' && persBox.checked) return toast('Personalisiert geht nur als Link – bitte unten einen Link erstellen');
     done0(v);
   }; return [
@@ -2007,7 +2015,7 @@ async function shareDialog(file, list = null, folder = null, group = null) {
     whoInp,
     h('datalist', { id: 'dl-holder' }, ...names.map((n) => h('option', { value: n }))),
     noteInp,
-    voiceBox ? h('label', { class: 'up-opt', title: 'Alles, was in deiner Notenmappe zum selben Stück gehört – z. B. die Geigenstimme oder dasselbe Lied aus einem Heft' }, voiceBox, voiceTxt) : null,
+    whatBox,
     h('label', { class: 'up-opt' }, persBox, ' Noten personalisieren (Name auf jeder Seite)'),
     orderInp,
     persHint,
@@ -2024,7 +2032,7 @@ async function shareDialog(file, list = null, folder = null, group = null) {
       ? 'Wer den Link hat, sieht alle Dateien dieses Ordners samt Unterordnern ohne Anmeldung – auch was später dazukommt. Bitte nur für die eigene Gruppe (Urheberrecht).'
       : list
       ?'Mitspieler öffnen den Link (z. B. per WhatsApp), sehen die Mappe in deiner Reihenfolge und können darin suchen – ohne Konto. Bitte nur für die eigene Gruppe (Urheberrecht).'
-      : 'Wer den Link hat, kann diese Datei ohne Anmeldung ansehen und laden.'),
+      : 'Wer den Link hat, kann ohne Anmeldung ansehen und laden, was du freigibst.'),
     h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen')),
   ].filter(Boolean); });
   if (act === null) return;
@@ -2038,7 +2046,7 @@ async function shareDialog(file, list = null, folder = null, group = null) {
     return;
   }
   const gid = whoGrp ? +whoGrp.value : 0;
-  const who = { note: noteInp.value.trim(), group: gid, holder: gid ? '' : whoInp.value.trim(), pers: persBox.checked, orderno: persBox.checked ? orderInp.value.trim() : '', voices: !!voiceBox?.checked };
+  const who = { note: noteInp.value.trim(), group: gid, holder: gid ? '' : whoInp.value.trim(), pers: persBox.checked, orderno: persBox.checked ? orderInp.value.trim() : '', voices: allBox.checked };
   let r;
   try {
     r = await api('share_create', {}, group ? { kind: 'group', ref: group, days: act, ...who } : folder ? { kind: 'folder', ref: folder, days: act, ...who }
@@ -2074,7 +2082,7 @@ async function personalizeShare(s) {
         books.length ? h('p', { class: 'warn' }, (books.length === 1 ? 'Darunter ist ein ganzes Heft: ' : `Darunter sind ${books.length} ganze Hefte: `)
           + books.slice(0, 6).map((f) => `${f.name} (${f.npages} Seiten)`).join(', ') + (books.length > 6 ? ' …' : '') + '.') : null,
         todo.some((f) => f.pages) ? h('p', { class: 'hint' }, 'Von Stücken aus einem Heft gehen nur die Seiten des Stücks hinaus, nicht das ganze Heft.') : null,
-        plan.voices ? h('p', { class: 'hint' }, 'Zu jedem Stück gehen auch die Stimmen für andere Instrumente mit (so hast du es bei der Freigabe gewählt).') : null,
+        plan.voices ? h('p', { class: 'hint' }, 'Zu jedem Stück gehen auch alle anderen Stimmen und Fassungen mit (so hast du es bei der Freigabe gewählt).') : null,
         h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
           h('button', { class: 'btn primary', onclick: () => done(true) }, 'Ja, personalisieren'))].filter(Boolean));
       if (!ok) return false;
@@ -2149,7 +2157,7 @@ async function showShares() {
           h('span', { class: expired || (d !== null && d <= 7) ? 'sh-soon' : '' },
             expired ? 'abgelaufen' : d === null ? 'unbegrenzt' : d <= 7 ? (d === 1 ? 'läuft morgen ab' : `läuft in ${d} Tagen ab`) : 'gültig bis ' + fmtShareDate(s.expires)),
           h('span', {}, `${s.hits}× geöffnet`),
-          s.voices && (s.kind === 'list' || s.kind === 'group') ? h('span', { class: 'badge', title: 'Zu jedem Stück gehen auch die Stimmen für andere Instrumente mit' }, '🎻 mit Stimmen') : null,
+          s.voices ? h('span', { class: 'badge', title: 'Zu jedem Stück gehen auch alle anderen Stimmen und Fassungen mit' }, '🎻 alle Stimmen') : null,
           s.pers ? h('span', { class: 'badge', title: 'Name, Bestellnummer und Zeitpunkt stehen auf jeder Seite' }, '🖋 personalisiert') : null,
           s.pers && s.orderno ? h('span', {}, 'Bestellung ' + s.orderno) : null,
           s.pers && s.pcode ? h('span', { title: 'Prüfcode dieser Freigabe – steht auch in den Noten' }, s.pcode) : null)),
@@ -2336,7 +2344,7 @@ function shareMailText(s, url) {
   return [
     'Servus,', '',
     `hier ist ${what} aus meiner Notenmappe:`, url, '',
-    (s.kind === 'list' || s.kind === 'group') && s.voices ? 'Beim ersten Öffnen wählst du dein Instrument, dann siehst du jedes Stück mit deiner Stimme.' : null,
+    s.voices ? 'Gibt es ein Stück auch für andere Instrumente, findest du diese Stimmen darunter bei „auch:“.' : null,
     'Du brauchst dafür kein Konto und musst nichts installieren.',
     s.expires ? `Der Link ist gültig bis ${fmtShareDate(s.expires)}.` : null,
     '', 'Viele Grüße',
@@ -2846,29 +2854,20 @@ async function rateItem(f, r, also) {
 
 // --------------------------------------------------------------- Stimmen eines Stücks
 function voicesCard(f) {
-  // Fassungen derselben Art (z. B. Griffschrift) zuerst; andere Arten (Noten, Text …) erst auf Klick
+  // immer alle Fassungen zeigen; die gerade gefilterte Art (sonst die Art dieses Stücks) steht zuerst
   const all = f.versions || [];
-  const myCat = f.cat || f.src;
-  // welche Arten zeigen? wie der Filter oben (Griffschrift, Liedtext, Noten …); ohne Filter: die Art dieses Stücks
-  const cats = S.f.src.size ? new Set(S.f.src) : S.view.type === 'src' ? new Set([S.view.id]) : new Set([myCat]);
-  const same = all.filter((v) => cats.has(v.cat || v.src));
-  const other = all.filter((v) => !cats.has(v.cat || v.src));
-  const showOther = S.showOtherVoices === f.uid;
-  const vs = showOther ? [...same, ...other] : same;
+  const cats = S.f.src.size ? new Set(S.f.src) : S.view.type === 'src' ? new Set([S.view.id]) : new Set([f.cat || f.src]);
+  const mine = (v) => cats.has(v.cat || v.src);
+  const vs = [...all.filter(mine), ...all.filter((v) => !mine(v))];
+  const queue = [f, ...vs].filter((x) => x.url).map((x) => ({ ...x, cmp: true }));   // cmp: Dateiname in der Infozeile zeigen
   const byInst = {};
   for (const v of vs) (byInst[v.instrument || ''] ||= []).push(v);
   const has = [...new Set([f.instrument, ...vs.map((v) => v.instrument)])].filter(Boolean);
   return h('div', { class: 'card' },
-    h('h3', {}, all.length ? `Stimmen & Fassungen (${vs.length + 1}${vs.length < all.length ? ` von ${all.length + 1}` : ''})` : 'Stimmen & Fassungen'),
-    // alle (angezeigten) Fassungen in der Notenansicht durchblättern, vergleichen und bewerten
-    f.url || vs.length ? h('button', { class: 'btn sm primary', style: 'margin:0 6px 6px 0', title: 'Mit ⏭ / ⏮ zwischen den Fassungen wechseln, mit ✎ ☆ bewerten', onclick: () => {
-      const q = [f, ...vs].filter((x) => x.url).map((x) => ({ ...x, cmp: true }));   // cmp: Dateiname in der Infozeile zeigen
-      openViewer(q, 0);
-    } }, vs.length ? `📄 Fassungen vergleichen (${vs.length + 1})` : '📄 Ansehen & bewerten') : null,
-    other.length ? h('button', { class: 'chip' + (showOther ? ' on' : ''), style: 'margin-bottom:6px', onclick: () => {
-      S.showOtherVoices = showOther ? null : f.uid;
-      openDetail(f);
-    } }, showOther ? '✓ alle Arten anzeigen' : `auch als ${[...new Set(other.map((v) => v.label))].join(', ')} (${other.length}) anzeigen`) : null,
+    h('h3', {}, vs.length ? `Stimmen & Fassungen (${vs.length + 1})` : 'Stimmen & Fassungen'),
+    // alle Fassungen in der Notenansicht durchblättern, vergleichen und bewerten
+    queue.length ? h('button', { class: 'btn sm primary', style: 'margin:0 6px 6px 0', title: 'Mit ⏭ / ⏮ zwischen den Fassungen wechseln, mit ✎ ☆ bewerten', onclick: () => openViewer(queue, 0) },
+      queue.length > 1 ? `📄 Fassungen vergleichen (${queue.length})` : '📄 Ansehen & bewerten') : null,
     h('div', { class: 'hint' }, 'Dieses Stück gibt es für: ', h('b', {}, has.join(', ') || f.label),
       vs.length ? '' : ' – noch keine weiteren Stimmen.'),
     vs.length ? h('ul', { class: 'linklist voices' },

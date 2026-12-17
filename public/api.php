@@ -665,8 +665,8 @@ switch ($a) {
         $pers = $p('pers') ? 1 : 0;   // Demo: die gestempelten Kopien löscht das tägliche Zurücksetzen
         $orderno = $pers ? mb_substr(trim((string)$p('orderno', '')), 0, 60) : '';
         if ($pers && !$rg && $holder === '' && $orderno === '') json_out(['error' => 'Zum Personalisieren bitte einen Namen, eine Gruppe oder eine Bestellnummer angeben'], 400);
-        // Mappe: auch die Stimmen für andere Instrumente mitgeben? (sonst nur, was in der Mappe liegt)
-        $voices = in_array($kind, ['list', 'group'], true) && $p('voices') ? 1 : 0;
+        // auch alle Stimmen und Fassungen mitgeben? (sonst nur die Datei selbst bzw. was in Mappe oder Ordner liegt)
+        $voices = $p('voices') ? 1 : 0;
         $old = $U->prepare("select token, expires from shares where kind=? and ref=? and user=? and coalesce(note, '')=?
             and coalesce(holder, '')=? and coalesce(rgroup, 0)=cast(? as integer)
             and coalesce(pers, 0)=cast(? as integer) and coalesce(orderno, '')=? and coalesce(voices, 0)=cast(? as integer)
@@ -694,14 +694,15 @@ switch ($a) {
         json_out(['url' => 'share.html?t=' . $token] + share_out(share_own($token)));
 
     case 'share_extra':
-        // Mappe oder Sammelmappe: wie viele Dateien liegen darin, wie viele kämen mit den Stimmen für andere Instrumente dazu?
-        $kind = $p('kind') === 'group' ? 'group' : 'list';
+        // Stück, Mappe, Sammelmappe, Ordner: wie viele Dateien sind es, wie viele kämen mit allen Stimmen und Fassungen dazu?
+        $kind = in_array($p('kind'), ['file', 'folder', 'group'], true) ? $p('kind') : 'list';
         $ref = (string)$p('ref');
         if ($kind === 'list') own_list((int)$ref);
+        if ($kind === 'folder') $ref = clean_folder($ref);
+        if ($kind === 'file' && (!($f = get_file_by(null, $ref)) || private_for_me($f))) json_out(['error' => 'nicht gefunden'], 404);
         $sh0 = ['kind' => $kind, 'ref' => $ref, 'user' => ukey(), 'token' => ''];
         $base = share_files($sh0);
-        // Videos und Tonaufnahmen zählen nicht mit: die Freigabe-Seite zeigt sie nicht als Stimme
-        $more = array_filter(array_diff_key(share_files(['voices' => 1] + $sh0), $base), fn($f) => !in_array($f['kind'], ['video', 'audio'], true));
+        $more = array_diff_key(share_files(['voices' => 1] + $sh0), $base);
         json_out(['base' => count($base), 'extra' => count($more)]);
 
     case 'share_stamp_list':
@@ -1588,34 +1589,41 @@ function share_view(string $token): array
             'thumb' => $f['thumb'] ? $f['thumb'] . '&t=' . $tk : null,
         ] + $map;
     };
+    // zuerst die freigegebene Datei, dann auf Wunsch alle anderen Stimmen und Fassungen des Stücks
+    // ($skip: sha1, die ohnehin in der Liste stehen)
+    $voicesOut = function (array $it, array $skip = []) use ($fileOut, $sh) {
+        $voices = [$fileOut($it)];
+        if (empty($sh['voices'])) return $voices;
+        $rows = array_filter(share_voice_rows($it['piece'], (string)($sh['user'] ?? '')), fn($r) => !isset($skip[$r['sha1']]));
+        foreach ($rows ? piece_voices($it['piece'], $rows) : [] as $v) {
+            if ($v['url'] && $v['key'] !== $it['key']) $voices[] = $fileOut($v);
+        }
+        return $voices;
+    };
     $items = [];
     if ($sh['kind'] === 'file') {
         $f = get_file_by(null, $sh['ref']);
-        if ($f) { $pf = present($f); $items[] = ['title' => $pf['title'], 'dance' => $pf['dance'], 'voices' => [$fileOut($pf)]]; }
+        if ($f) { $pf = present($f); $items[] = ['title' => $pf['title'], 'dance' => $pf['dance'], 'voices' => $voicesOut($pf)]; }
     } elseif ($sh['kind'] === 'folder') {
         // Ordner: jede Datei einzeln, gruppiert nach Unterordner (relativ zum freigegebenen Ordner)
         $base = (string)$sh['ref'];
-        foreach (folder_tree_files($base, (string)($sh['user'] ?? '')) as [$f, $where]) {
+        $tree = folder_tree_files($base, (string)($sh['user'] ?? ''));
+        $inTree = array_flip(array_map(fn($x) => $x[0]['sha1'], $tree));
+        foreach ($tree as [$f, $where]) {
             $pf = present($f);
-            $items[] = ['title' => $pf['title'], 'dance' => $pf['dance'], 'voices' => [$fileOut($pf)],
+            $items[] = ['title' => $pf['title'], 'dance' => $pf['dance'], 'voices' => $voicesOut($pf, $inTree),
                 'group' => str_replace('/', ' › ', ltrim(substr($where, strlen($base)), '/'))];
         }
     } else {
         // Mappe: die Stücke darin; auf Wunsch je Stück alle Stimmen (Instrumente), damit jeder Mitspieler seine sieht
-        $withVoices = !empty($sh['voices']);
-        $addList = function (int $id, array $extra = []) use (&$items, $fileOut, $withVoices) {
+        $addList = function (int $id, array $extra = []) use (&$items, $voicesOut) {
             foreach (list_items($id)['items'] as $it) {
                 if (!empty($it['missing'])) continue;
                 if (!empty($it['textonly'])) {
                     $items[] = ['title' => $it['title'], 'dance' => $it['dance'], 'note' => $it['note'] ?? '', 'voices' => [], 'textonly' => true] + $extra;
                     continue;
                 }
-                $voices = [$fileOut($it)];
-                foreach ($withVoices ? piece_voices($it['piece']) : [] as $v) {
-                    if (!$v['url'] || $v['key'] === $it['key'] || in_array($v['kind'], ['video', 'audio'], true)) continue;
-                    $voices[] = $fileOut($v);
-                }
-                $items[] = ['title' => $it['title'], 'dance' => $it['dance'], 'note' => $it['note'] ?? '', 'voices' => $voices] + $extra;
+                $items[] = ['title' => $it['title'], 'dance' => $it['dance'], 'note' => $it['note'] ?? '', 'voices' => $voicesOut($it)] + $extra;
             }
         };
         if ($sh['kind'] === 'group') {

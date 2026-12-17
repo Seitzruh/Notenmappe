@@ -106,9 +106,9 @@ function get_any_file(string $uid): ?array
 }
 
 /** Stimmen eines Stücks für die Anzeige, sortiert: Instrument, ganze Dateien vor Heft-Stücken */
-function piece_voices(string $piece): array
+function piece_voices(string $piece, ?array $rows = null): array
 {
-    $out = array_map(fn($r) => present($r), piece_rows($piece));
+    $out = array_map(fn($r) => present($r), $rows ?? piece_rows($piece));
     usort($out, fn($a, $b) => strcmp($a['instrument'] ?: 'zzz', $b['instrument'] ?: 'zzz')
         ?: ($b['rating'] <=> $a['rating'])
         ?: (($a['kind'] === 'video') <=> ($b['kind'] === 'video'))
@@ -313,13 +313,7 @@ function folder_tree_files(string $folder, string $sharer = ''): array
 {
     $in = fn(string $f) => $f === $folder || str_starts_with($f, $folder . '/');
     // Freigabe eines Mitbenutzers: Privates anderer bleibt draußen (der Besitzer – '' – darf alles freigeben)
-    $foreign = function (array $r, string $where) use ($sharer): bool {
-        if ($sharer === '') return false;
-        $u = private_rules()['f'][$r['sha1']] ?? null;
-        if ($u !== null && $u !== $sharer) return true;
-        foreach ([$where, (string)$r['folder']] as $fo) { $u = private_folder_owner($fo); if ($u !== null && $u !== $sharer) return true; }
-        return false;
-    };
+    $foreign = fn(array $r, string $where): bool => foreign_private($r, $sharer, $where);
     $out = [];
     $seen = [];
     $add = function (array $r, string $where) use (&$out, &$seen, $foreign) {
@@ -358,8 +352,33 @@ function group_lists(string $grp, string $user): array
     return $q->fetchAll();
 }
 
+/** Gehört die Datei einem anderen, der sie privat gestellt hat? ($sharer '' = Besitzer, der darf alles freigeben) */
+function foreign_private(array $r, string $sharer, ?string $where = null): bool
+{
+    if ($sharer === '') return false;
+    $u = private_rules()['f'][$r['sha1']] ?? null;
+    if ($u !== null && $u !== $sharer) return true;
+    foreach (array_unique([$where ?? (string)$r['folder'], (string)$r['folder']]) as $fo) {
+        $u = private_folder_owner($fo);
+        if ($u !== null && $u !== $sharer) return true;
+    }
+    return false;
+}
+
+/**
+ * Alle Stimmen eines Stücks, die eine Freigabe „mit allen Stimmen“ mitgibt: ohne Videos und Tonaufnahmen und
+ * ohne das, was andere Benutzer privat gestellt haben.
+ */
+function share_voice_rows(string $piece, string $sharer): array
+{
+    static $memo = [];
+    // ohne den erkannten Text: bei großen Ordnern würde der Speicher sonst nicht reichen
+    return $memo["$sharer\n$piece"] ??= array_map(fn($r) => ['text' => ''] + $r, array_values(array_filter(piece_rows($piece),
+        fn($r) => !in_array($r['kind'], ['video', 'audio'], true) && !foreign_private($r, $sharer))));
+}
+
 /** sha1 aller Dateien, die eine Mappen-Freigabe zeigen darf ($voices: auch alle Stimmen der Stücke) */
-function list_share_shas(int $listId, bool $voices = true): array
+function list_share_shas(int $listId, bool $voices, string $sharer): array
 {
     $q = udb()->prepare('select uid, sha1 from list_items where list_id=?');
     $q->execute([$listId]);
@@ -369,7 +388,7 @@ function list_share_shas(int $listId, bool $voices = true): array
         if (!$voices) continue;
         $f = get_any_file((string)$r['uid']);
         if (!$f) continue;
-        foreach (piece_rows(piece_of($f)) as $v) $out[$v['sha1']] = 1;
+        foreach (share_voice_rows(piece_of($f), $sharer) as $v) $out[$v['sha1']] = 1;
     }
     return $out;
 }
@@ -415,8 +434,11 @@ function share_files(array $sh): array
         } elseif ($rng === null) $out[$sha]['_pages'] = null;
         elseif ($out[$sha]['_pages'] !== null) $out[$sha]['_pages'][] = $rng;
     };
-    $voices = !empty($sh['voices']);
-    $addList = function (int $id) use ($add, $byRef, $voices) {
+    // auf Wunsch: alle Stimmen des Stücks
+    $addVoices = function (array $f) use ($add, $sh) {
+        if (!empty($sh['voices'])) foreach (share_voice_rows(piece_of($f), (string)($sh['user'] ?? '')) as $v) $add($v);
+    };
+    $addList = function (int $id) use ($add, $byRef, $addVoices) {
         $q = udb()->prepare('select uid, sha1 from list_items where list_id=?');
         $q->execute([$id]);
         foreach ($q->fetchAll() as $it) {
@@ -424,15 +446,16 @@ function share_files(array $sh): array
             $f = get_any_file((string)$it['uid']) ?? $byRef((string)$it['sha1']);
             if (!$f) continue;
             $add($f);
-            if ($voices) foreach (piece_rows(piece_of($f)) as $v) $add($v);   // auf Wunsch: alle Stimmen des Stücks
+            $addVoices($f);
         }
     };
-    if ($sh['kind'] === 'file') $add($byRef((string)$sh['ref']));
-    elseif ($sh['kind'] === 'list') $addList((int)$sh['ref']);
+    if ($sh['kind'] === 'file') {
+        if ($f = $byRef((string)$sh['ref'])) { $add($f); $addVoices($f); }
+    } elseif ($sh['kind'] === 'list') $addList((int)$sh['ref']);
     elseif ($sh['kind'] === 'group') {
         foreach (group_lists((string)$sh['ref'], (string)($sh['user'] ?? '')) as $l) $addList((int)$l['id']);
     } elseif ($sh['kind'] === 'folder') {
-        foreach (folder_tree_files((string)$sh['ref'], (string)($sh['user'] ?? '')) as [$r]) $add($r);
+        foreach (folder_tree_files((string)$sh['ref'], (string)($sh['user'] ?? '')) as [$r]) { $add($r); $addVoices($r); }
     }
     // Seitenbereiche zu einer Seitenliste zusammenfassen; alle Seiten = ganze Datei
     foreach ($out as $sha => $f) {
